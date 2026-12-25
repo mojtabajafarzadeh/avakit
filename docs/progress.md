@@ -211,4 +211,4 @@ exit=0
 - بهینه‌سازی t1 با fast-dpdfnet (Card 12، نیاز به torch/onnx/onnxscript).
 
 ### Commit
-Commit جداگانه برای Card 2 (این بخش پس از commit ثبت می‌شود).
+`4eff0a3` — `card-02: add denoise (dpdfnet) and ocr (bina) engines with AudioIO and tests`
