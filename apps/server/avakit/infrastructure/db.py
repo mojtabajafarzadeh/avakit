@@ -9,7 +9,7 @@ import sqlite3
 import threading
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # latest entry in _MIGRATIONS
 
 _MIGRATIONS: dict[int, list[str]] = {
     1: [
@@ -31,6 +31,20 @@ _MIGRATIONS: dict[int, list[str]] = {
         """,
         "CREATE INDEX IF NOT EXISTS idx_artifacts_created_at ON artifacts(created_at)",
         "CREATE INDEX IF NOT EXISTS idx_artifacts_parent_id ON artifacts(parent_id)",
+    ],
+    2: [
+        """
+        CREATE TABLE IF NOT EXISTS model_state(
+          engine_id TEXT NOT NULL,
+          model_id TEXT NOT NULL,
+          state TEXT NOT NULL DEFAULT 'idle',
+          total_bytes INTEGER,
+          downloaded_bytes INTEGER,
+          error TEXT,
+          updated_at INTEGER,
+          PRIMARY KEY (engine_id, model_id)
+        )
+        """,
     ],
 }
 

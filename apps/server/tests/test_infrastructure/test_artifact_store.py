@@ -18,14 +18,19 @@ def store(tmp_path: Path):
 
 
 def test_migration_sets_schema_version_and_tables(tmp_path):
+    from avakit.infrastructure.db import SCHEMA_VERSION
+
     db = Database(tmp_path / "avakit.db")
-    assert db.schema_version() == 1
+    assert db.schema_version() == SCHEMA_VERSION == 2
     cols = [r["name"] for r in db.conn.execute("PRAGMA table_info(artifacts)").fetchall()]
     for c in ["id", "kind", "path", "text", "meta_json", "parent_id", "engine_id", "created_at"]:
         assert c in cols
+    # migration 2 adds model_state
+    mcols = [r["name"] for r in db.conn.execute("PRAGMA table_info(model_state)").fetchall()]
+    assert "state" in mcols and "downloaded_bytes" in mcols
     # re-opening an existing database is idempotent
     db2 = Database(tmp_path / "avakit.db")
-    assert db2.schema_version() == 1
+    assert db2.schema_version() == SCHEMA_VERSION
     db.close()
     db2.close()
 

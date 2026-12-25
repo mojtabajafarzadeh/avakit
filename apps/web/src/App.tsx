@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { listEngines } from './api/engines';
 import LibraryPage from './pages/LibraryPage';
+import ModelsPage from './pages/ModelsPage';
 import type { EngineDescriptor, EnginesResponse } from './types/api';
 
 const SECTIONS = [
@@ -13,12 +14,16 @@ const SECTIONS = [
 const NAV = [
   { path: '/', label: 'خانه' },
   { path: '/library', label: 'کتابخانه' },
+  { path: '/models', label: 'مدل‌ها' },
 ] as const;
 
 export default function App() {
   const path = window.location.pathname;
   if (path === '/library' || path.startsWith('/library/')) {
     return <LibraryPage />;
+  }
+  if (path === '/models' || path.startsWith('/models/')) {
+    return <ModelsPage />;
   }
   return <HomePage />;
 }

@@ -15,7 +15,7 @@ from .config import Settings
 from .domain.errors import DomainError
 from .domain.protocol import PROTOCOL_VERSION
 from .presentation.errors import domain_error_handler
-from .presentation.routers import artifacts, engines, jobs
+from .presentation.routers import artifacts, engines, jobs, models
 from .presentation.security import host_header_allowed, origin_allowed, token_valid
 from .presentation.state import AppState
 from .presentation.websocket import router as ws_router
@@ -76,6 +76,7 @@ def create_app(
     app.include_router(engines.router)
     app.include_router(jobs.router)
     app.include_router(artifacts.router)
+    app.include_router(models.router)
     app.include_router(ws_router)
 
     @app.get("/api/health")

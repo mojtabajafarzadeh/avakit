@@ -1,0 +1,607 @@
+"""ModelManager tests: status/verification, resumable download (Range), SHA-256 mismatch,
+local import, .gz handling with uncompressed_sha256/size, path safety, persistence."""
+import asyncio
+import gzip
+import hashlib
+import http.server
+import json
+import threading
+from pathlib import Path
+
+import httpx
+import pytest
+
+from avakit.domain.engine import EngineDescriptor, EngineManifest
+from avakit.domain.errors import DomainError, ErrorCode
+from avakit.infrastructure.db import Database
+from avakit.infrastructure.model_manager import ModelManager, verify_file
+
+
+def _sha(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def _descriptor(files: list[dict], model_id: str = "m1", engine_id: str = "eng1") -> EngineDescriptor:
+    manifest = EngineManifest.from_dict(
+        {
+            "protocol": 1,
+            "id": engine_id,
+            "version": "0.1.0",
+            "kind": "stt",
+            "exec": "engine-eng1",
+            "accepts": [{"type": "text"}],
+            "models": [
+                {
+                    "id": model_id,
+                    "default": True,
+                    "license": "MIT",
+                    "commercial_use": True,
+                    "files": files,
+                }
+            ],
+        }
+    )
+    return EngineDescriptor(manifest=manifest, engine_dir=Path("/tmp/eng1"))
+
+
+class _RangeServer:
+    """Tiny HTTP server with Range support and request logging."""
+
+    def __init__(self, blobs: dict[str, bytes], ignore_range: bool = False):
+        self.blobs = blobs
+        self.ignore_range = ignore_range
+        self.requests: list[dict] = []
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):  # noqa: D401 - silence
+                pass
+
+            def do_GET(self):  # noqa: N802
+                name = self.path.lstrip("/")
+                outer.requests.append(
+                    {"path": self.path, "range": self.headers.get("Range")}
+                )
+                if name not in outer.blobs:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                data = outer.blobs[name]
+                rng = self.headers.get("Range")
+                if rng and not outer.ignore_range:
+                    start = int(rng.split("=")[1].split("-")[0])
+                    if start >= len(data):
+                        self.send_response(416)
+                        self.send_header("Content-Range", f"bytes */{len(data)}")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    body = data[start:]
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes {start}-{len(data) - 1}/{len(data)}")
+                else:
+                    body = data
+                    self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Content-Type", "application/octet-stream")
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.httpd.server_address[1]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+
+    @property
+    def base(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+@pytest.fixture()
+def mgr(tmp_path: Path):
+    db = Database(tmp_path / "avakit.db")
+    m = ModelManager(db, tmp_path / "models")
+    yield m
+    db.close()
+
+
+def test_migration_v2_creates_model_state(tmp_path):
+    db = Database(tmp_path / "avakit.db")
+    assert db.schema_version() == 2
+    cols = [r["name"] for r in db.conn.execute("PRAGMA table_info(model_state)").fetchall()]
+    assert set(cols) == {
+        "engine_id",
+        "model_id",
+        "state",
+        "total_bytes",
+        "downloaded_bytes",
+        "error",
+        "updated_at",
+    }
+    db.close()
+
+
+def test_verify_file_sha_and_size(tmp_path):
+    from avakit.domain.engine import ModelFile
+
+    p = tmp_path / "a.bin"
+    data = b"hello world"
+    p.write_bytes(data)
+    ok, digest, problem = verify_file(
+        p, ModelFile(name="a.bin", sha256=_sha(data), size=len(data))
+    )
+    assert ok and digest == _sha(data) and problem is None
+    ok, digest, problem = verify_file(p, ModelFile(name="a.bin", sha256="0" * 64))
+    assert not ok and "sha256" in problem
+    ok, digest, problem = verify_file(p, ModelFile(name="a.bin", sha256=_sha(data), size=5))
+    assert not ok and "size" in problem
+    ok, digest, problem = verify_file(tmp_path / "missing.bin", ModelFile(name="missing.bin"))
+    assert not ok and problem == "file missing"
+
+
+def test_verify_gz_uncompressed(tmp_path):
+    from avakit.domain.engine import ModelFile
+
+    raw = b"TZF3" + b"x" * 1000
+    gz = gzip.compress(raw)
+    p = tmp_path / "en-fa.tzf.gz"
+    p.write_bytes(gz)
+    spec = ModelFile(
+        name="en-fa.tzf.gz",
+        sha256=_sha(gz),
+        size=len(gz),
+        uncompressed_sha256=_sha(raw),
+        uncompressed_size=len(raw),
+    )
+    ok, digest, problem = verify_file(p, spec)
+    assert ok, problem
+    assert digest == _sha(gz)
+    bad = ModelFile(
+        name="en-fa.tzf.gz",
+        sha256=_sha(gz),
+        size=len(gz),
+        uncompressed_sha256="1" * 64,
+        uncompressed_size=len(raw),
+    )
+    ok, _, problem = verify_file(p, bad)
+    assert not ok and "uncompressed sha256" in problem
+    bad_size = ModelFile(
+        name="en-fa.tzf.gz",
+        sha256=_sha(gz),
+        size=len(gz),
+        uncompressed_size=len(raw) + 1,
+    )
+    ok, _, problem = verify_file(p, bad_size)
+    assert not ok and "uncompressed size" in problem
+
+
+def test_verify_gz_non_gzip_content(tmp_path):
+    from avakit.domain.engine import ModelFile
+
+    p = tmp_path / "x.gz"
+    p.write_bytes(b"not gzip at all")
+    spec = ModelFile(name="x.gz", uncompressed_sha256="0" * 64)
+    ok, _, problem = verify_file(p, spec)
+    assert not ok and "not gzip" in problem
+
+
+def test_status_missing_then_installed(tmp_path, mgr):
+    data = b"model-bytes" * 10
+    desc = _descriptor([{"name": "m.bin", "sha256": _sha(data), "size": len(data)}])
+    st = mgr.engine_models(desc)[0]
+    assert st.installed is False and st.complete is False
+    f = st.files[0]
+    assert f.present is False and f.expected_sha256 == _sha(data) and f.size is None
+    assert st.total_bytes == len(data)
+    # create the file manually -> complete
+    d = mgr.file_path("eng1", "m1", "m.bin")
+    d.parent.mkdir(parents=True, exist_ok=True)
+    d.write_bytes(data)
+    st = mgr.engine_models(desc)[0]
+    assert st.installed and st.complete and st.problem is None
+    assert st.files[0].sha256 == _sha(data)
+    assert mgr.model_dir_if_installed(desc, "m1") == st.dir
+
+
+def test_status_corrupt_file_detected(tmp_path, mgr):
+    data = b"expected"
+    desc = _descriptor([{"name": "m.bin", "sha256": _sha(data), "size": len(data)}])
+    d = mgr.file_path("eng1", "m1", "m.bin")
+    d.parent.mkdir(parents=True, exist_ok=True)
+    d.write_bytes(b"corrupt!")
+    st = mgr.engine_models(desc)[0]
+    assert st.installed is True and st.complete is False
+    assert "sha256" in (st.files[0].problem or "")
+    assert mgr.model_dir_if_installed(desc, "m1") is None
+
+
+def test_download_new_file(mgr):
+    data = b"A" * 5000
+    with _RangeServer({"m.bin": data}) as srv:
+        desc = _descriptor(
+            [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
+        )
+        st = asyncio.run(mgr.download_model(desc, "m1"))
+        assert st.complete and st.installed
+        assert mgr.file_path("eng1", "m1", "m.bin").read_bytes() == data
+        assert mgr.get_state("eng1", "m1")["state"] == "installed"
+        assert srv.requests == [{"path": "/m.bin", "range": None}]
+
+
+def test_download_resumes_from_part(mgr):
+    data = b"B" * 10000
+    part = mgr.file_path("eng1", "m1", "m.bin")
+    part.parent.mkdir(parents=True, exist_ok=True)
+    (part.parent / "m.bin.part").write_bytes(data[:4000])
+    with _RangeServer({"m.bin": data}) as srv:
+        desc = _descriptor(
+            [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
+        )
+        st = asyncio.run(mgr.download_model(desc, "m1"))
+        assert st.complete
+        assert mgr.file_path("eng1", "m1", "m.bin").read_bytes() == data
+        assert srv.requests == [{"path": "/m.bin", "range": "bytes=4000-"}]
+        assert not (part.parent / "m.bin.part").exists()
+
+
+def test_download_server_ignores_range_restarts(mgr):
+    data = b"C" * 3000
+    target = mgr.file_path("eng1", "m1", "m.bin")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    (target.parent / "m.bin.part").write_bytes(data[:1000])
+    with _RangeServer({"m.bin": data}, ignore_range=True) as srv:
+        desc = _descriptor(
+            [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
+        )
+        st = asyncio.run(mgr.download_model(desc, "m1"))
+        assert st.complete
+        assert target.read_bytes() == data
+
+
+def test_download_truncated_transfer_keeps_part_then_resumes(mgr):
+    data = b"D" * 8000
+    with _RangeServer({"m.bin": data[:5000]}) as srv:  # server sends a short file
+        desc = _descriptor(
+            [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
+        )
+        with pytest.raises(DomainError) as ei:
+            asyncio.run(mgr.download_model(desc, "m1"))
+        assert ei.value.code == ErrorCode.MODEL_LOAD_FAILED
+        part = mgr.file_path("eng1", "m1", "m.bin").with_name("m.bin.part")
+        # short transfer (< expected size) stays on disk to be resumed
+        assert part.is_file() and part.stat().st_size == 5000
+        assert mgr.get_state("eng1", "m1")["state"] == "error"
+        assert "size" in (mgr.get_state("eng1", "m1")["error"] or "")
+    with _RangeServer({"m.bin": data}) as srv2:
+        desc = _descriptor(
+            [{"name": "m.bin", "url": f"{srv2.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
+        )
+        st = asyncio.run(mgr.download_model(desc, "m1"))
+        assert st.complete
+        assert mgr.file_path("eng1", "m1", "m.bin").read_bytes() == data
+        assert srv2.requests == [{"path": "/m.bin", "range": "bytes=5000-"}]
+
+
+def test_download_hash_mismatch_deletes_complete_part(mgr):
+    data = b"E" * 4000
+    wrong = b"F" * 4000
+    with _RangeServer({"m.bin": wrong}) as srv:
+        desc = _descriptor(
+            [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
+        )
+        with pytest.raises(DomainError) as ei:
+            asyncio.run(mgr.download_model(desc, "m1"))
+        assert ei.value.code == ErrorCode.MODEL_LOAD_FAILED
+        assert "sha256" in ei.value.message
+        part = mgr.file_path("eng1", "m1", "m.bin").with_name("m.bin.part")
+        assert not part.exists()
+        assert not mgr.file_path("eng1", "m1", "m.bin").exists()
+
+
+def test_download_404_model_not_found(mgr):
+    with _RangeServer({}) as srv:
+        desc = _descriptor(
+            [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(b""), "size": 0}]
+        )
+        with pytest.raises(DomainError) as ei:
+            asyncio.run(mgr.download_model(desc, "m1"))
+        assert ei.value.code == ErrorCode.MODEL_NOT_FOUND
+
+
+def test_download_without_url_requires_import(mgr):
+    desc = _descriptor([{"name": "m.bin", "sha256": _sha(b"x"), "size": 1}])
+    with pytest.raises(DomainError) as ei:
+        asyncio.run(mgr.download_model(desc, "m1"))
+    assert ei.value.code == ErrorCode.MODEL_NOT_FOUND
+
+
+def test_download_skips_already_valid_file(mgr):
+    data = b"G" * 2000
+    target = mgr.file_path("eng1", "m1", "m.bin")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    with _RangeServer({"m.bin": data}) as srv:
+        desc = _descriptor(
+            [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
+        )
+        st = asyncio.run(mgr.download_model(desc, "m1"))
+        assert st.complete
+        assert srv.requests == []
+
+
+def test_download_replaces_corrupt_existing_file(mgr):
+    data = b"H" * 2000
+    target = mgr.file_path("eng1", "m1", "m.bin")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b"corrupt")
+    with _RangeServer({"m.bin": data}) as srv:
+        desc = _descriptor(
+            [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
+        )
+        st = asyncio.run(mgr.download_model(desc, "m1"))
+        assert st.complete
+        assert target.read_bytes() == data
+
+
+def test_download_multi_file_with_gz_and_subdirs(mgr):
+    raw = b"TZF3payload"
+    gz = gzip.compress(raw)
+    a = b"model weights"
+    blobs = {"m.bin": a, "assets/en.gz": gz}
+    with _RangeServer(blobs) as srv:
+        desc = _descriptor(
+            [
+                {"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(a), "size": len(a)},
+                {
+                    "name": "assets/en.gz",
+                    "url": f"{srv.base}/assets/en.gz",
+                    "sha256": _sha(gz),
+                    "size": len(gz),
+                    "uncompressed_sha256": _sha(raw),
+                    "uncompressed_size": len(raw),
+                },
+            ]
+        )
+        st = asyncio.run(mgr.download_model(desc, "m1"))
+        assert st.complete
+        assert (mgr.model_dir("eng1", "m1") / "assets" / "en.gz").read_bytes() == gz
+        assert [f.verified for f in st.files] == [True, True]
+        assert st.files[1].gz is True
+
+
+def test_import_file_ok_and_mismatch(mgr, tmp_path):
+    data = b"I" * 1500
+    desc = _descriptor([{"name": "m.bin", "sha256": _sha(data), "size": len(data)}])
+    src = tmp_path / "src.bin"
+    src.write_bytes(data)
+    fs = mgr.import_file(desc, "m1", "m.bin", str(src))
+    assert fs.present and fs.verified and fs.sha256 == _sha(data)
+    assert mgr.model_dir_if_installed(desc, "m1") is not None
+    # wrong content -> INVALID_MODEL and the stored file is untouched
+    bad = tmp_path / "bad.bin"
+    bad.write_bytes(b"X" * len(data))
+    with pytest.raises(DomainError) as ei:
+        mgr.import_file(desc, "m1", "m.bin", str(bad))
+    assert ei.value.code == ErrorCode.INVALID_MODEL
+    assert mgr.file_path("eng1", "m1", "m.bin").read_bytes() == data
+    # missing source -> INVALID_INPUT; unknown file name -> INVALID_MODEL
+    with pytest.raises(DomainError) as ei:
+        mgr.import_file(desc, "m1", "m.bin", str(tmp_path / "nope.bin"))
+    assert ei.value.code == ErrorCode.INVALID_INPUT
+    with pytest.raises(DomainError) as ei:
+        mgr.import_file(desc, "m1", "other.bin", str(src))
+    assert ei.value.code == ErrorCode.INVALID_MODEL
+
+
+def test_import_gz_verifies_compressed_and_uncompressed(mgr, tmp_path):
+    raw = b"TZF3" + b"z" * 500
+    gz = gzip.compress(raw)
+    desc = _descriptor(
+        [
+            {
+                "name": "en-fa.tzf.gz",
+                "sha256": _sha(gz),
+                "size": len(gz),
+                "uncompressed_sha256": _sha(raw),
+                "uncompressed_size": len(raw),
+            }
+        ]
+    )
+    src = tmp_path / "en-fa.tzf.gz"
+    src.write_bytes(gz)
+    fs = mgr.import_file(desc, "m1", "en-fa.tzf.gz", str(src))
+    assert fs.verified and fs.gz
+    assert mgr.file_path("eng1", "m1", "en-fa.tzf.gz").read_bytes() == gz
+
+
+def test_path_safety(mgr):
+    with pytest.raises(DomainError):
+        mgr.model_dir("../evil", "m1")
+    with pytest.raises(DomainError):
+        mgr.model_dir("eng1", "../m1")
+    with pytest.raises(DomainError):
+        mgr.file_path("eng1", "m1", "../escape.bin")
+    with pytest.raises(DomainError):
+        mgr.file_path("eng1", "m1", "/etc/passwd")
+
+
+def test_default_model_dir_and_find_model(tmp_path, mgr):
+    desc = _descriptor([{"name": "m.bin"}])
+    spec, is_default = mgr.find_model(desc, None)
+    assert spec.id == "m1" and is_default
+    spec, is_default = mgr.find_model(desc, "m1")
+    assert spec.id == "m1" and not is_default
+    assert mgr.find_model(desc, "nope") == (None, False)
+    assert mgr.default_model_dir(desc, None) == str(mgr.model_dir("eng1", "m1"))
+    assert mgr.model_dir_if_installed(desc, None) is None  # file not written yet
+
+
+def test_engine_without_models_has_no_model_dir(mgr, tmp_path):
+    desc = EngineDescriptor(
+        manifest=EngineManifest.from_dict(
+            {"protocol": 1, "id": "echo", "version": "0.1.0", "kind": "stt", "exec": "e"}
+        ),
+        engine_dir=tmp_path,
+    )
+    assert mgr.default_model_dir(desc, None) is None
+    assert mgr.engine_models(desc) == []
+
+
+def test_download_rejects_concurrent_same_model(mgr):
+    data = b"J" * 2000
+    with _RangeServer({"m.bin": data}) as srv:
+        desc = _descriptor(
+            [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
+        )
+
+        async def go():
+            t1 = asyncio.create_task(mgr.download_model(desc, "m1"))
+            await asyncio.sleep(0)  # let t1 mark the model active
+            with pytest.raises(DomainError) as ei:
+                await mgr.download_model(desc, "m1")
+            assert ei.value.code == ErrorCode.BUSY
+            return await t1
+
+        st = asyncio.run(go())
+        assert st.complete
+
+
+def test_httpx_client_is_injected_not_created(mgr):
+    """Passing a client means the manager never creates its own client (no network setup)."""
+    data = b"K" * 100
+    with _RangeServer({"m.bin": data}) as srv:
+        desc = _descriptor(
+            [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
+        )
+
+        async def go():
+            async with httpx.AsyncClient() as client:
+                return await mgr.download_model(desc, "m1", client=client)
+
+        st = asyncio.run(go())
+        assert st.complete
+
+
+def test_download_gz_source_for_plain_target_is_decompressed(mgr):
+    """tinyasr-style manifest: name `en-fa.tzf` (plain), sha256/size of the .gz source,
+    uncompressed_sha256/size of the plain file -> stored file is decompressed and verified."""
+    raw = b"TZF3" + b"speech-model-payload" * 50
+    gz = gzip.compress(raw)
+    with _RangeServer({"en-fa.tzf.gz": gz}) as srv:
+        desc = _descriptor(
+            [
+                {
+                    "name": "en-fa.tzf",
+                    "url": f"{srv.base}/en-fa.tzf.gz",
+                    "sha256": _sha(gz),
+                    "size": len(gz),
+                    "uncompressed_sha256": _sha(raw),
+                    "uncompressed_size": len(raw),
+                }
+            ]
+        )
+        st = asyncio.run(mgr.download_model(desc, "m1"))
+        assert st.complete, st.problem
+        stored = mgr.file_path("eng1", "m1", "en-fa.tzf")
+        assert stored.read_bytes() == raw
+        assert not stored.with_name("en-fa.tzf.part").exists()
+        assert st.files[0].sha256 == _sha(raw)
+        assert st.files[0].verified is True
+
+
+def test_import_gz_source_for_plain_target(mgr, tmp_path):
+    raw = b"TZF5" + b"x" * 700
+    gz = gzip.compress(raw)
+    desc = _descriptor(
+        [
+            {
+                "name": "shenava.tzf",
+                "sha256": _sha(gz),
+                "size": len(gz),
+                "uncompressed_sha256": _sha(raw),
+                "uncompressed_size": len(raw),
+            }
+        ]
+    )
+    src = tmp_path / "shenava.tzf.gz"
+    src.write_bytes(gz)
+    fs = mgr.import_file(desc, "m1", "shenava.tzf", str(src))
+    assert fs.verified
+    assert mgr.file_path("eng1", "m1", "shenava.tzf").read_bytes() == raw
+
+
+def test_import_plain_source_for_plain_target_with_uncompressed_fields(mgr, tmp_path):
+    raw = b"TZF3" + b"already-plain" * 20
+    desc = _descriptor(
+        [
+            {
+                "name": "plain.tzf",
+                "sha256": _sha(gzip.compress(raw)),
+                "size": 10,
+                "uncompressed_sha256": _sha(raw),
+                "uncompressed_size": len(raw),
+            }
+        ]
+    )
+    src = tmp_path / "plain.tzf"
+    src.write_bytes(raw)
+    fs = mgr.import_file(desc, "m1", "plain.tzf", str(src))
+    assert fs.verified
+    assert mgr.file_path("eng1", "m1", "plain.tzf").read_bytes() == raw
+
+
+def test_import_wrong_content_for_plain_target_rejected(mgr, tmp_path):
+    raw = b"TZF3" + b"expected" * 10
+    gz = gzip.compress(raw)
+    desc = _descriptor(
+        [
+            {
+                "name": "en-fa.tzf",
+                "sha256": _sha(gz),
+                "size": len(gz),
+                "uncompressed_sha256": _sha(raw),
+                "uncompressed_size": len(raw),
+            }
+        ]
+    )
+    src = tmp_path / "wrong.tzf.gz"
+    src.write_bytes(gzip.compress(b"TZF3wrong"))
+    from avakit.domain.errors import DomainError as DE
+
+    with pytest.raises(DE) as ei:
+        mgr.import_file(desc, "m1", "en-fa.tzf", str(src))
+    assert ei.value.code == ErrorCode.INVALID_MODEL
+    assert not mgr.file_path("eng1", "m1", "en-fa.tzf").exists()
+
+
+def test_stored_gz_name_stays_compressed(mgr, tmp_path):
+    raw = b"TZF3payload" * 10
+    gz = gzip.compress(raw)
+    desc = _descriptor(
+        [
+            {
+                "name": "assets/en.gz",
+                "sha256": _sha(gz),
+                "size": len(gz),
+                "uncompressed_sha256": _sha(raw),
+                "uncompressed_size": len(raw),
+            }
+        ]
+    )
+    src = tmp_path / "en.gz"
+    src.write_bytes(gz)
+    fs = mgr.import_file(desc, "m1", "assets/en.gz", str(src))
+    assert fs.verified and fs.gz
+    # stored file keeps the gzip bytes (engines like pokka read assets/*.gz directly)
+    assert mgr.file_path("eng1", "m1", "assets/en.gz").read_bytes() == gz
+    assert fs.sha256 == _sha(gz)

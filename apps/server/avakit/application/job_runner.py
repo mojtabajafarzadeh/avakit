@@ -36,6 +36,7 @@ from ..infrastructure.audio_io import (
     render_pdf_pages,
 )
 from ..infrastructure.db import Database
+from ..infrastructure.model_manager import ModelManager
 from ..infrastructure.registry import EngineRegistry
 from ..infrastructure.supervisor import Supervisor
 
@@ -85,6 +86,8 @@ class AppState:
         self.db = Database(settings.data_dir / "avakit.db")
         self.artifacts = ArtifactStore(self.db, settings.data_dir / "artifacts")
         self.artifacts.artifacts_dir.mkdir(parents=True, exist_ok=True)
+        self.models = ModelManager(self.db, settings.data_dir / "models")
+        self.model_tasks: dict[tuple[str, str], asyncio.Task] = {}
 
     def close(self) -> None:
         self.db.close()
@@ -297,6 +300,36 @@ async def prepare_single_inputs(
     return prepared
 
 
+def effective_params(descriptor: EngineDescriptor, params: dict[str, Any]) -> dict[str, Any]:
+    """Manifest defaults overlaid with the request params (unknown keys are passed through)."""
+    out: dict[str, Any] = {}
+    for key, schema in descriptor.manifest.params.items():
+        if isinstance(schema, dict) and "default" in schema:
+            out[key] = schema["default"]
+    out.update(params or {})
+    return out
+
+
+def resolve_model_dir(
+    state: AppState, descriptor: EngineDescriptor, model_id: str, model_dir: str | None
+) -> str:
+    """Explicit model_dir wins; otherwise use the ModelManager directory for declared models."""
+    if model_dir:
+        return model_dir
+    spec, _ = state.models.find_model(descriptor, model_id)
+    if spec is None:
+        return ""
+    if not spec.files:
+        return str(state.models.model_dir(descriptor.id, spec.id))
+    status = state.models.model_status(descriptor, spec)
+    if status.complete:
+        return status.dir
+    raise DomainError(
+        ErrorCode.MODEL_NOT_FOUND,
+        f"model `{model_id}` of engine `{descriptor.id}` is not installed; download or import it on the /models page",
+    )
+
+
 async def run_job_task(
     state: AppState, job: Job, inputs: list[dict[str, Any]], model_dir: str | None
 ) -> None:
@@ -310,6 +343,8 @@ async def run_job_task(
             descriptor = state.engines.get(job.engine_id)
             model_id = job.model_id or descriptor.manifest.default_model_id() or "default"
             job.model_id = model_id
+            job.params = effective_params(descriptor, job.params)
+            resolved_model_dir = resolve_model_dir(state, descriptor, model_id, model_dir)
             cancel_event = state.job_cancel.setdefault(job.id, asyncio.Event())
             accepted = accepts_types(descriptor)
             inputs = [await _resolve_artifact_input(state, i) for i in inputs]
@@ -347,7 +382,7 @@ async def run_job_task(
                 plans = [(1, prepared)]
                 page_count = 1
 
-            ep = await state.supervisor.load(descriptor, model_id, model_dir or "")
+            ep = await state.supervisor.load(descriptor, model_id, resolved_model_dir)
 
             def on_message(frame):
                 publish(

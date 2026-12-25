@@ -7,15 +7,22 @@
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use engine_protocol::frame::{Frame, read_frame, write_frame};
 use engine_protocol::message::Message;
 
+#[repr(C)]
+struct PollFd {
+    fd: i32,
+    events: i16,
+    revents: i16,
+}
+
+const POLLIN: i16 = 0x001;
+
 unsafe extern "C" {
-    fn kill(pid: i32, sig: i32) -> i32;
+    fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
 }
 
 /// Test configuration parsed from the command line.
@@ -78,44 +85,66 @@ impl Process {
         stdin.flush().map_err(|e| format!("flush failed: {e}"))
     }
 
-    /// Read one frame; returns `Err("timeout ...")` if no frame arrived within `timeout`
-    /// (the child is killed to unblock the read).
+    /// Read one frame; returns `Err("timeout ...")` if no frame arrived within `timeout`.
+    ///
+    /// Uses `poll(2)` on stdout before reading, so a timeout never kills the engine: the
+    /// conformance scenarios rely on continuing the session after a short read timeout
+    /// (e.g. test 9 waits 500 ms for a streaming message before sending `cancel`).
     pub fn read_frame_timeout(&mut self, timeout: Duration) -> Result<Option<Frame>, String> {
-        let pid = self.child.id() as i32;
-        let done = Arc::new(AtomicBool::new(false));
-        let done2 = Arc::clone(&done);
-        let timed_out = Arc::new(AtomicBool::new(false));
-        let timed_out2 = Arc::clone(&timed_out);
-        let watchdog = std::thread::spawn(move || {
-            let start = Instant::now();
-            loop {
-                if done2.load(Ordering::SeqCst) {
-                    return;
-                }
-                if start.elapsed() >= timeout {
-                    if !done2.load(Ordering::SeqCst) {
-                        timed_out2.store(true, Ordering::SeqCst);
-                        unsafe {
-                            kill(pid, 9);
-                        }
-                    }
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        });
-        let res = read_frame(&mut self.stdout);
-        done.store(true, Ordering::SeqCst);
-        let _ = watchdog.join();
-        if timed_out.load(Ordering::SeqCst) {
-            return Err(format!(
-                "timeout after {timeout:?} waiting for engine message"
-            ));
+        use std::os::unix::io::AsRawFd;
+        // Frames may already sit in the BufReader's internal buffer: poll on the fd would
+        // block even though data is ready, so read directly when the buffer is non-empty.
+        if !self.stdout.buffer().is_empty() {
+            return match read_frame(&mut self.stdout) {
+                Ok(Some(f)) => Ok(Some(f)),
+                Ok(None) => Ok(None),
+                Err(e) => Err(format!("frame error: {e}")),
+            };
         }
-        match res {
-            Ok(Some(f)) => Ok(Some(f)),
-            Ok(None) => Ok(None),
-            Err(e) => Err(format!("frame error: {e}")),
+        let fd = self.stdout.get_ref().as_raw_fd();
+        let deadline = Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                // One last non-blocking check for data already buffered in the pipe.
+                let mut pfd = PollFd {
+                    fd,
+                    events: POLLIN,
+                    revents: 0,
+                };
+                let r = unsafe { poll(&mut pfd, 1, 0) };
+                if r <= 0 {
+                    return Err(format!(
+                        "timeout after {timeout:?} waiting for engine message"
+                    ));
+                }
+            } else {
+                let ms = remaining.as_millis().min(i32::MAX as u128) as i32;
+                let mut pfd = PollFd {
+                    fd,
+                    events: POLLIN,
+                    revents: 0,
+                };
+                let r = unsafe { poll(&mut pfd, 1, ms) };
+                if r < 0 {
+                    let err = std::io::Error::last_os_error();
+                    if err.kind() == std::io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return Err(format!("poll failed: {err}"));
+                }
+                if r == 0 {
+                    return Err(format!(
+                        "timeout after {timeout:?} waiting for engine message"
+                    ));
+                }
+            }
+            // Data or EOF is available: read one frame (BufReader may already have bytes).
+            return match read_frame(&mut self.stdout) {
+                Ok(Some(f)) => Ok(Some(f)),
+                Ok(None) => Ok(None),
+                Err(e) => Err(format!("frame error: {e}")),
+            };
         }
     }
 

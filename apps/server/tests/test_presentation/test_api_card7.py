@@ -78,7 +78,8 @@ def test_finished_job_creates_text_artifact(client):
     assert item["valid"] is True
     assert item["meta"]["engine_id"] == "echo"
     assert item["meta"]["model_id"] == "default"  # manifest has no models
-    assert item["meta"]["params"] == {}
+    # effective params: manifest defaults overlaid with the request params
+    assert item["meta"]["params"] == {"threads": 4, "mode": "echo"}
     assert item["meta"]["mime"] == "text/plain; charset=utf-8"
     assert item["meta"]["audio_frames"] == 0
 

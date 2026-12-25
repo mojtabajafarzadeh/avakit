@@ -42,6 +42,11 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   return data as T;
 }
 
+export function tokenHeaders(): Record<string, string> {
+  const token = getToken();
+  return token ? { 'X-Avakit-Token': token } : {};
+}
+
 export function wsUrl(): string {
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
   const token = getToken();

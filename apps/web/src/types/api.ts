@@ -114,3 +114,49 @@ export interface ArtifactTargetsResponse {
 export interface NotFoundError {
   detail: string;
 }
+
+export interface ModelFileStatus {
+  name: string;
+  present: boolean;
+  verified: boolean;
+  size: number | null;
+  expected_size: number | null;
+  expected_sha256: string | null;
+  sha256: string | null;
+  gz: boolean;
+  partial_bytes: number;
+  problem: string | null;
+}
+
+export interface ModelState {
+  engine_id: string;
+  model_id: string;
+  state: string;
+  total_bytes: number | null;
+  downloaded_bytes: number | null;
+  error: string | null;
+  updated_at: number | null;
+}
+
+export interface ModelStatus {
+  engine_id: string;
+  model_id: string;
+  name: string | null;
+  default: boolean;
+  installed: boolean;
+  complete: boolean;
+  license: string | null;
+  commercial_use: boolean | null;
+  dir: string;
+  total_bytes: number;
+  problem: string | null;
+  files: ModelFileStatus[];
+  kind?: EngineDescriptor['kind'];
+  state: ModelState;
+  active: boolean;
+}
+
+export interface ModelsResponse {
+  engines: { id: string; kind: EngineDescriptor['kind']; version: string; languages: string[] }[];
+  models: ModelStatus[];
+}

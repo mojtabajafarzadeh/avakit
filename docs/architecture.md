@@ -314,6 +314,24 @@ CREATE TABLE artifacts(
 - هیچ دانلودی بدون کلیک کاربر انجام نمی‌شود.
 - IPv4 در کد hardcode نمی‌شود (مشکل IPv6 فقط این محیط است).
 
+### امکان‌سازی (کارت ۸، پیاده‌سازی‌شده)
+
+- پیاده‌سازی: `apps/server/avakit/infrastructure/model_manager.py` (`ModelManager`، `verify_file`، `verify_stored`، `finalize_source`) و `apps/server/avakit/presentation/routers/models.py`؛ جدول `model_state` در migration 2 (`db.py`).
+- مسیر: `<data_dir>/models/<engine-id>/<model-id>/<name>`؛ هر نام از manifest با `is_safe_relative_name` و هر مسیر target با بررسی `resolve()` داخل پوشه مدل اعتبارسنجی می‌شود (symlink به بیرون رد می‌شود).
+- وضعیت هر فایل: `present` (وجود فایل)، `verified` (برابر بودن size و sha256 با manifest)، `partial_bytes` (حجم فایل `.part` برای resume)، `problem` (علت ناهمخوانی).
+- نوع فایل‌های `.gz`:
+  - اگر نام فایل در manifest به `.gz` ختم شود (مثل `assets/en_gb.json.gz` در pokka)، فایل فشرده ذخیره می‌شود و `sha256`/`size` برای فایل فشرده است؛ در صورت وجود `uncompressed_sha256`/`uncompressed_size` محتوای بازشده هم بررسی می‌شود.
+  - اگر نام به `.gz` ختم نشود ولی manifest `uncompressed_sha256`/`uncompressed_size` داشته باشد (مثل `en-fa.tzf` در tinyasr که منبع URL آن `.gz` است)، منبع دانلود/import اعتبارسنجی و سپس در مسیر نهایی باز (gunzip) و بر اساس فیلدهای uncompressed تأیید می‌شود.
+- دانلود با resume: اگر `.part` وجود داشته باشد درخواست با `Range: bytes=<offset>-` ارسال می‌شود؛ پاسخ 206 با `Content-Range` سازگار ادامه می‌دهد، پاسخ 200 از صفر شروع می‌کند. اگر انتقال ناقص بماند `.part` نگه داشته می‌شود؛ اگر حجم کامل بود ولی sha256 نخورد، `.part` حذف می‌شود.
+- API:
+  - `GET /api/models` → `{engines, models}` با وضعیت کامل هر مدل، لایسنس، `commercial_use`، حجم، فایل‌ها، `state` و `active`.
+  - `GET /api/models/{engine_id}/{model_id}` → همان برای یک مدل (400 `invalid_model` برای مدل ناشناخته، 404 `engine_not_found` برای هسته ناشناخته).
+  - `POST /api/models/{engine_id}/{model_id}/download` با body اختیاری `{"file": "<name>"}` → شروع دانلود (فقط با این درخواست صریح)؛ پیش‌فرض در پس‌زمینه و با `?wait=true` تا پایان منتظر می‌ماند. تلاش هم‌زمان دوم → 409 `busy`.
+  - `POST /api/models/{engine_id}/{model_id}/import` با `{"file": "<name>", "source_path": "/local/path"}` → کپی از فایل محلی روی همین سیستم.
+  - `POST /api/models/{engine_id}/{model_id}/import-upload` (multipart: `name` + `file`) → برای مرورگر روی ویندوز که مسیر لینوکسی ندارد؛ سقف `max_upload_bytes` (512MB).
+- محل مدل در job: اگر درخواست `model_dir` نداشته باشد و manifest برای `model_id` فایل تعریف کرده باشد، host از `ModelManager` استفاده می‌کند: اگر مدل کامل و تأییدشده باشد `models/<engine>/<model>/` داده می‌شود، در غیر این صورت job با `model_not_found` و پیام راهنما شکست می‌خورد (بدون دانلود خودکار). `params` درخواست با defaultهای manifest ادغام می‌شود (`effective_params`).
+- صفحه `/models` (`apps/web/src/pages/ModelsPage.tsx`): وضعیت هر مدل و فایل، نوار پیشرفت، دکمه دانلود/ادامه، ورود از مسیر محلی و آپلود فایل، نمایش لایسنس و هشدار غیرتجاری، مسیر ذخیره و SHA-256 مورد انتظار.
+
 ## ۱۲. UI
 
 - اپ React در مرورگر (`http://localhost:<port>`) با HTTP REST و WebSocket به FastAPI وصل می‌شود.

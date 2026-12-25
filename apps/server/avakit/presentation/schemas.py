@@ -50,3 +50,12 @@ class SendArtifactRequest(BaseModel):
     model_id: str | None = None
     model_dir: str | None = None
     params: dict[str, Any] = Field(default_factory=dict)
+
+
+class StartDownloadRequest(BaseModel):
+    file: str | None = None
+
+
+class ImportModelRequest(BaseModel):
+    file: str = Field(min_length=1)
+    source_path: str = Field(min_length=1)
