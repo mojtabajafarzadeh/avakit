@@ -25,7 +25,7 @@
 - `models/vocab_bidi.json` — ۳۲٬۸۶۱ بایت — sha256 `a19b9213e7f2831a865182b6c18c9b44522882dc5ad9ba29ba4989c92b6ce8bb`
 - `Cargo.toml` — ۹۸۳ بایت (`bina_microscopy` 0.2.0، license `CC-BY-NC-4.0`)
 - `src/main.rs` — ۳۰٬۸۲۴ بایت
-- `bin/bina-microscopy-linux-x86_64` — ۳۱٬۹۰۸٬۰۱۶ بایت — sha256 `96816a256eb330aa193e57afd8170e53d0b8b027d9cabc313edfe6d9b7c6a222` (فقط مرجع لینوکس، در ویندوز استفاده نمی‌شود)
+- `bin/bina-microscopy-linux-x86_64` — ۳۱٬۹۰۸٬۰۱۶ بایت — sha256 `96816a256eb330aa193e57afd8170e53d0b8b027d9cabc313edfe6d9b7c6a222` (باینری آماده لینوکس، مرجع)
 
 API و جزئیات:
 - ورودی ONNX:
@@ -34,7 +34,7 @@ API و جزئیات:
 - خروجی `Microscopy::run` (JSON):
   `{ "text": "line1\nline2", "lines": [ { "box": [x0,y0,x1,y1], "text": "...", "confidence": 0.93 } ], "detector": "det_main.onnx" }`
 - CLI موجود: `bina-microscopy [--models DIR] [--out DIR] [--single] [--reader FILE] IMAGE...`؛ ENV: `BINA_THREADS` (پیش‌فرض 4)، `BINA_SEQUENTIAL=1`، `BINA_TIMING=1`.
-- ورودی تصویر: PNG، JPEG، WebP، TIFF با crate `image` 0.25. **PDF رندر نمی‌شود**؛ host باید PDF را با `pdfium-render` و `pdfium.dll` به تصویر ۲۰۰ DPI رندر کند (طبق PLAN).
-- `ort` با featureهای `std`, `download-binaries`, `tls-rustls`, `copy-dylibs`, `api-23`؛ در build ویندوزی dllهای ORT کپی می‌شوند. `ort` نسخه `=2.0.0-rc.15` است (نه نسخه پایدار).
+- ورودی تصویر: PNG، JPEG، WebP، TIFF با crate `image` 0.25. **PDF رندر نمی‌شود**؛ host پایتون PDF را با `pypdfium2` در ۲۰۰ DPI به تصویر رندر و سپس تصویر صفحه‌ها را به هسته می‌دهد.
+- `ort` با featureهای `std`, `download-binaries`, `tls-rustls`, `copy-dylibs`, `api-23`؛ در build لینوکسی `libonnxruntime.a` از `ORT_LIB_PATH` یا آرشیو رسمی ort استاتیک لینک می‌شود (نسخه `=2.0.0-rc.15`، نه نسخه پایدار؛ `rust-version` آن 1.92 است).
 - `vocab.json`: دارای فیلد `chars` (آرایه ۱۶۱۷ نماد)؛ `vocab_bidi.json`: map `کاراکتر -> [کلاس ("R"/"L"/"N")، mark: bool]`؛ `Bidi::flip` در `main.rs:361` ترتیب بصری را به منطقی برمی‌گرداند.
 - لایسنس: CC BY-NC 4.0. طبق PLAN §2، این هسته در ریپوی جدا (`avakit-engine-bina`) و خارج از installer توزیع می‌شود و در UI هشدار غیرتجاری دارد.

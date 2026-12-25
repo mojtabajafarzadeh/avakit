@@ -12,6 +12,7 @@
 | fast-dpdfnet | https://github.com/suyash-singh101/fast-dpdfnet | `main` = `87b4d587038bf1c64cc5473da5c1af39cd970329` (2026-12-10) | Apache-2.0 |
 | DPDFNet (Ceva) | https://github.com/ceva-ip/DPDFNet | `main` = `9bd9844a227bb6aa57e55588d8d0e961fcff1c46` (2026-09-09) | Apache-2.0 |
 | pdfium-binaries | https://github.com/bblanchon/pdfium-binaries | `master` = `1534a5845fe94615e981afcc3eb3bc1663c89c80` (2026-12-23)؛ release `chromium/8230` | MIT (wrapper)؛ PDFium و کتابخانه‌های همراه در پوشه `licenses/` |
+| Bina-0.4-Microscopy-Rust (ریپوی هسته OCR) | https://huggingface.co/Reza2kn/Bina-0.4-Microscopy-Rust | `main` = `126d4cc09035b60b204cdb08fa1e68588fa36b8e` (2026-11-30) | CC BY-NC 4.0 |
 
 ## ۲. مدل‌ها و فایل‌های باینری
 
@@ -81,17 +82,23 @@ URL پایه: `https://huggingface.co/Reza2kn/Bina-0.4-Microscopy-Rust/resolve/1
 | `models/vocab_bidi.json` | 32,861 | `a19b9213e7f2831a865182b6c18c9b44522882dc5ad9ba29ba4989c92b6ce8bb` |
 | `src/main.rs` | 30,824 | — |
 | `Cargo.toml` | 983 | — |
-| `bin/bina-microscopy-linux-x86_64` | 31,908,016 | `96816a256eb330aa193e57afd8170e53d0b8b027d9cabc313edfe6d9b7c6a222` (مرجع، ویندوز استفاده نمی‌کند) |
+| `bin/bina-microscopy-linux-x86_64` | 31,908,016 | `96816a256eb330aa193e57afd8170e53d0b8b027d9cabc313edfe6d9b7c6a222` (باینری آماده لینوکس، مرجع) |
 | `examples/demo.png` | 41,660 | — |
 
 ### PDFium (`bblanchon/pdfium-binaries` release `chromium/8230`، بدون V8)
 
+در نسخه ۱ (وب‌اپ محلی لینوکس) رندر PDF در host پایتون با `pypdfium2` انجام می‌شود. `pypdfium2` 5.16.0 (BSD-3-Clause/Apache-2.0، https://pypi.org/project/pypdfium2/) PDFium را داخل wheel خود دارد؛ wheel لینوکس: `pypdfium2-5.16.0-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl` (4,119,012 بایت، sha256 `0e3db86fab2a61f32fee081bad893fd7935bf2ff48f1dadd4d38d53d27058e75`). در این محیط نصب نیست (`pip install pypdfium2`).
+
+برای مرجعِ باینری PDFium (منبعی که pypdfium2 از آن استفاده می‌کند) در `bblanchon/pdfium-binaries` release `chromium/8230`:
+
 | فایل | حجم (بایت) | SHA-256 | URL |
 |---|---:|---|---|
-| `pdfium-win-x64.tgz` | 4,169,186 | `87e9e231c61305fb571cd18e2fa19f9d95a2f3604bd2214a82153da9bfaebdfa` | https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8230/pdfium-win-x64.tgz |
-| `pdfium-v8-win-x64.tgz` (استفاده نمی‌شود) | 13,562,083 | `f84314f2dfd8bd25bdf7a1ce52a58728baf392526088b214a285adee386a19a0` | .../pdfium-v8-win-x64.tgz |
+| `pdfium-linux-x64.tgz` | 4,045,160 | `c6574db9540041abed514ec5ab51a764a281b9c36bee764b81397ac39ead63a8` | https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8230/pdfium-linux-x64.tgz |
+| `pdfium-v8-linux-x64.tgz` (استفاده نمی‌شود) | 14,625,678 | `aefb0f5bc64d1f81143279211d89f3409914ca4bc2178fd934abfc5693d39b29` | .../pdfium-v8-linux-x64.tgz |
 
-بسته `pdfium-win-x64.tgz` شامل `bin/pdfium.dll`، `lib/pdfium.dll.lib`، `include/fpdf*.h`، `LICENSE` و پوشه `licenses/*.txt` (مثلاً `lcms.txt`, `abseil.txt`, `dragonbox-Boost.txt`, `simdutf.txt` و غیره) است؛ این پوشه `licenses/` باید در notices برنامه بیاید.
+(بسته‌های قبلی ویندوز `pdfium-win-x64.tgz` 4,169,186 بایت sha256 `87e9e231c61305fb571cd18e2fa19f9d95a2f3604bd2214a82153da9bfaebdfa` و `pdfium-v8-win-x64.tgz` 13,562,083 بایت sha256 `f84314f2dfd8bd25bdf7a1ce52a58728baf392526088b214a285adee386a19a0` برای ویندوز بودند و در نسخه ۱ استفاده نمی‌شوند.)
+
+پوشه `licenses/` این بسته‌ها (مثلاً `lcms.txt`, `abseil.txt`, `dragonbox-Boost.txt`, `simdutf.txt` و غیره) باید در notices برنامه و `LICENSE_NOTICES.md` بیاید.
 
 ## ۳. کتابخانه‌های Rust (نسخه‌های نقل‌شده از VoxaLocal `Cargo.lock` و crates.io)
 
@@ -100,16 +107,14 @@ URL پایه: `https://huggingface.co/Reza2kn/Bina-0.4-Microscopy-Rust/resolve/1
 | `tinyasr` | 0.1.0 (vendor VoxaLocal commit `8d642644`، بر پایه `42d8e11`) | GPL-3.0-or-later | https://github.com/dkaraush/tinyasr |
 | `pokka-core` | 1.0.5 (git commit `13eb32da...`) | Apache-2.0 | https://github.com/bgub/pokka |
 | `sherpa-onnx` | 2.0.4 (VoxaLocal: 2.0.3) | Apache-2.0 | https://github.com/k2-fsa/sherpa-onnx |
-| `sherpa-onnx-sys` | 2.0.4 (پایین‌دست: `v2.0.4` release `sherpa-onnx-v2.0.4-win-x64-static-MT-Release-lib.tar.bz2`, 130,405,260 بایت) | Apache-2.0 | https://github.com/k2-fsa/sherpa-onnx |
+| `sherpa-onnx-sys` | 2.0.4 (لینوکس: `https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-linux-x64-static-lib.tar.bz2`، 25,417,761 بایت، sha256 `26b2dcc7d07885bf3d0662c656bd6f8bdd24f83dad024fead68b1571aba052ed`) | Apache-2.0 | https://github.com/k2-fsa/sherpa-onnx |
 | `ort` | `=2.0.0-rc.15` | Apache-2.0 یا MIT (بررسی در کارت ۱۶) | https://github.com/pykeio/ort |
-| `rubato` | 0.16.2 (LATEST 5.1.1) | MIT OR Apache-2.0 | https://github.com/HEnquist/rubato |
-| `cpal` | 0.15.3 (LATEST 0.18.2) | Apache-2.0 | https://github.com/RustAudio/cpal |
-| `symphonia` | 0.5.5 (LATEST 0.6.1) | MPL-2.0 | https://github.com/pdeljanov/Symphonia |
-| `opus` | 0.4.0 | — (بررسی در کارت ۹) | https://github.com/SpaceManiac/opus-rs |
-| `rusqlite` | 0.32.1 (LATEST 0.44.0) | MIT | https://github.com/rusqlite/rusqlite |
-| `pdfium-render` | 0.9.8 | MIT OR Apache-2.0 | https://github.com/ajrcarey/pdfium-render |
-| `tauri` | 2.12.7 | Apache-2.0 / MIT | https://github.com/tauri-apps/tauri |
-| `tauri-plugin-global-shortcut` | 2.4.1 | Apache-2.0 / MIT | Tauri |
+| ~~`rubato`~~ | حذف شد (به جای آن ffmpeg در host پایتون) | — | — |
+| ~~`cpal`~~ | حذف شد (ضبط میکروفون فقط در مرورگر) | — | — |
+| ~~`symphonia`~~ / ~~`opus`~~ | حذف شدند (decode با ffmpeg در host) | — | — |
+| ~~`rusqlite`~~ | در host پایتون جای آن `sqlite3` (stdlib) است | — | — |
+| ~~`pdfium-render`~~ | حذف شد (رندر PDF با `pypdfium2` در host پایتون) | — | — |
+| ~~`tauri`~~ / ~~`tauri-plugin-global-shortcut`~~ | حذف شدند (نسخه ۱ وب‌اپ محلی است) | — | — |
 | `flate2` | 1.1.11 | MIT OR Apache-2.0 | https://github.com/rust-lang/flate2-rs |
 | `serde_json` | 1.0.154 | MIT OR Apache-2.0 | https://github.com/serde-rs/json |
 | `crossbeam-channel` | 0.5.17 | MIT OR Apache-2.0 | https://github.com/crossbeam-rs/crossbeam |
@@ -124,13 +129,47 @@ URL پایه: `https://huggingface.co/Reza2kn/Bina-0.4-Microscopy-Rust/resolve/1
 | بسته | نسخه | لایسنس |
 |---|---|---|
 | `react` / `react-dom` | ^18.3.1 | MIT |
-| `@tauri-apps/api` | ^2.2.0 | Apache-2.0 OR MIT |
+| ~~`@tauri-apps/api`~~ | حذف شد (ارتباط با FastAPI REST/WebSocket) | — |
 | `lucide-react` | ^0.468.0 | ISC |
 | `tailwindcss` | ^3.4.16 | MIT |
 | `typescript` | ^5.6.3 | Apache-2.0 |
 | `vite` | ^6.0.1 | MIT |
 
-## ۵. محیط اجرای بررسی
-- این بررسی روی Linux WSL2 انجام شد؛ `cargo` و `node` در این محیط نصب نبودند، پس هیچ build/test اجرا نشد.
-- ابزارهای موجود: `git 2.43.0`, `curl 8.5.0`, `gh 2.106.1`, `python3`.
-- Hugging Face در این محیط فقط از طریق IPv4 در دسترس بود (IPv6 timeout)؛ این محدودیت محیط است و در کد hardcode نمی‌شود.
+## ۵. محیط اجرا و build (تأییدشده 2026-12-25 روی Ubuntu 24.04.4 LTS / WSL2)
+
+### ابزارهای نصب‌شده
+| ابزار | نسخه | مسیر |
+|---|---|---|
+| cargo / rustc / rustup | cargo 1.99.1 (5f94df478 2026-08-27)، rustc 1.99.1 (58cf8f9c3 2026-10-13)، rustup 1.29.2 | `/home/amiram/.cargo/bin/` — toolchain `stable-x86_64-unknown-linux-gnu` (clippy 0.1.99، rustfmt 1.10.0)؛ host `x86_64-unknown-linux-gnu` |
+| node | v24.19.0 | `/usr/local/bin/node` (`/usr/bin/node` هم v18.19.1 است؛ PATH اول `/usr/local/bin` را می‌بیند) |
+| npm / npx | 11.17.0 | `/usr/local/bin/npm` — registry: `https://npm.chrepo.ir/` (تست `npm view react version` → `19.3.1`) |
+| gcc / g++ / cc | 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2) | `/usr/bin/` |
+| clang | 21.0.0 | `/home/amiram/.local/share/swiftly/bin/clang` |
+| pkg-config | 1.8.1 | `/usr/bin/pkg-config` |
+| python3 / pip | Python 3.12.3 / pip 24.0 | `/usr/bin/python3`، `/usr/bin/pip` — دستور `python` وجود ندارد |
+| make / cmake | GNU Make 4.3 / cmake 3.28.3 | `/usr/bin/` |
+| ffmpeg / ffprobe | 6.1.1-3ubuntu5 | `/usr/bin/` |
+| sqlite3 | 3.45.1 | `/usr/bin/sqlite3` |
+| git / curl / gh | 2.43.0 / 8.5.0 / 2.106.1 | `/usr/bin/` |
+| pdfium-render / pypdfium2 | نصب نیست (`pip install pypdfium2` در کارت ۹) | — |
+| `libasound2-dev` | نصب نیست و **لازم نیست** (ضبط صدا در مرورگر است) | — |
+
+### بسته‌های پایتون نصب‌شده
+`fastapi 0.138.1`, `uvicorn 0.49.0`, `websockets 16.0`, `starlette 1.3.1`, `pydantic 2.13.4`, `pydantic-settings 2.14.2`, `python-multipart 0.0.32`, `aiofiles 25.1.0`, `Jinja2 3.1.6`, `httpx 0.28.1`, `pytest 9.1.1`, `pytest-asyncio 1.4.0`, `pytest-cov 7.1.0`, `numpy 2.5.3`, `scipy 1.18.1`, `soundfile 0.14.0`, `Pillow 12.1.1`, `av 18.1.0`, `onnxruntime 1.29.0`, `huggingface_hub 1.28.0`, `websocket-client 1.7.0`.
+**نصب نیست:** `pypdfium2`, `onnx`, `torch`, `onnxscript`, `sounddevice`, `aiosqlite`.
+
+### دانلودهای زمان build (همه از سورس نسخه pin‌شده)
+جزئیات و دستورهای دادن فایل محلی در `docs/architecture.md` §۱۴ آمده است:
+- `sherpa-onnx-sys 2.0.4`: `https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-linux-x64-static-lib.tar.bz2` (25,417,761 بایت، sha256 `26b2dcc7d07885bf3d0662c656bd6f8bdd24f83dad024fead68b1571aba052ed`) → با `SHERPA_ONNX_ARCHIVE_DIR` یا `SHERPA_ONNX_LIB_DIR` عرضه شود.
+- `ort-sys 2.0.0-rc.15`: `https://cdn.pyke.io/0/pyke:ort-rs/ms@1.31.0/x86_64-unknown-linux-gnu.tar.lzma2` (10,744,417 بایت، sha256 `02aac0d3b4927026292088986d7a377c657c88761b1c068be217a67b35447678`) → با `ORT_LIB_PATH` حاوی `libonnxruntime.a` عرضه شود. محتوای آرشیو (از `pykeio/ort-artifacts` commit `a756c60595a74b4dc286b89bcdf81a76f43df8fd`: `src/build.ts:425-436` و `src/static-build/CMakeLists.txt:200-203`) یک tar.lzma2 است که محتوای `artifact/onnxruntime/lib/` را در ریشه بدون پوشه تو‌در‌تو بسته‌بندی کرده و فایل اصلی به نام `libonnxruntime.a` است (در `ort-sys/build/static_link/mod.rs:116-119` وجود `libonnxruntime.a` در پوشه `ORT_LIB_PATH` کافی است).
+- `opusic-sys 0.7.7` (اگر `cpal`/`opus` استفاده نشود، لازم نیست): سورس `opus/` دارد و با `cmake` بیلد می‌شود (بدون دانلود شبکه).
+- `pdfium-render 0.9.8`: بدون build script؛ در نسخه ۱ جای آن `pypdfium2` است.
+- `tinyasr` vendor و `pokka-core`: بدون build script و بدون دانلود.
+- `sherpa-onnx-sys` فشرده‌سازی آرشیو را با `bzip2` و `tar` انجام می‌دهد (build-dependencies crateها).
+
+### دستور نصب کمبودها (اجرا نشده؛ sudo رمز می‌خواهد)
+```
+sudo apt-get update && sudo apt-get install -y ffmpeg
+pip install pypdfium2
+```
+(در این محیط `ffmpeg` از قبل نصب است.)

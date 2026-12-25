@@ -26,7 +26,7 @@
   - `model.stream_until(...)` برای توقف با برگرداندن `false` از callback (برای cancel).
   - `model.synthesize_tokens(...) -> (Vec<f32>, GenStats)` برای خروجی کامل.
 - voice cloning: مسیر ورودی WAV در `rust/pokka-cli/src/main.rs` وجود ندارد؛ `pokka-cli` فقط token id می‌گیرد و `--voice` آن نام preset است. مسیر واقعی در پایتون است (`pokka/cli.py:146-148` → `pokka/inference/tts.py:124-162` → `rust/pokka-py/src/lib.rs:79` `encode_voice`): فایل (WAV/FLAC/MP3/OGG/…) خوانده، مونو به ۲۴۰۰۰Hz تبدیل (در مرجع با `soundfile`/`scipy.signal.resample_poly`)، حداکثر `(max_seconds+0.25)*sr` نمونه بریده (پیش‌فرض `max_seconds=5.0`) و به `MimiEncoder::encode(&samples) -> Vec<f32>` داده می‌شود (خروجی frames×32، هر frame ۸۰ms). در Rust:
-  - فایل صوتی ورودی را host با `AudioIO` (symphonia/opus/rubato) به f32 مونو ۲۴kHz تبدیل و به هسته می‌دهد (یا خود هسته `MimiEncoder` را روی همان بافر اجرا می‌کند).
+  - فایل صوتی ورودی را host با `AudioIO` (ffmpeg) به f32 مونو ۲۴kHz تبدیل و به هسته می‌دهد (یا خود هسته `MimiEncoder` را روی همان بافر اجرا می‌کند).
   - `MimiEncoder::from_file(bundle_dir/model.safetensors)` و `encoder.encode(&samples_24k)` → بردار مسطح `frames*32`؛ `voice_frames = samples.len()/1920` تقریباً (README: ۵ ثانیه) — تابع `encode` هر ۸۰ms یک بردار ۳۲ بعدی می‌دهد.
   - UI تیک «اجازه صاحب صدا را دارم» را اجباری می‌کند.
 - خروجی: PCM f32 LE mono با نرخ ۲۴۰۰۰ Hz (`config.json`: `vocos.config.sample_rate = 24000`, `defaults.sample_rate = 24000`).

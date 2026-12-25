@@ -9,7 +9,7 @@
 ```
 my-engine/
 ├── engine.json      # manifest
-├── engine-my-engine.exe   # (یا هر نامی که engine.json.exec می‌گوید؛ در ویندوز .exe)
+├── engine-my-engine       # (یا هر نامی که engine.json.exec می‌گوید؛ در لینوکس binary یا اسکریپت با اجازه اجرا)
 └── (فایل‌های پشتیبانی/مدل اگر لازم است)
 ```
 
@@ -23,7 +23,7 @@ my-engine/
   "id": "my-engine",
   "version": "0.1.0",
   "kind": "stt",
-  "exec": "engine-my-engine.exe",
+  "exec": "engine-my-engine",
   "accepts": [{"type": "audio", "rate": 16000, "channels": 1}],
   "produces": ["text"],
   "streaming": true,
@@ -47,7 +47,7 @@ my-engine/
 
 نکات:
 - `kind` نوع صفحه/دسته UI را مشخص می‌کند: `stt` | `tts` | `denoise` | `ocr`.
-- `accepts[].type` یکی از نوع‌های Artifact است: `audio` | `text` | `image` | `pdf`. Router فهرست «ارسال به…» را از همین می‌سازد. هسته OCR فقط `image` را اعلام می‌کند؛ اگر کاربر PDF بدهد، host به صورت عمومی (بر اساس `accepts`) PDF را ۲۰۰ DPI به تصویر رندر می‌کند (بخش ۶.۳ `docs/architecture.md`).
+- `accepts[].type` یکی از نوع‌های Artifact است: `audio` | `text` | `image` | `pdf`. Router فهرست «ارسال به…» را از همین می‌سازد. هسته OCR فقط `image` را اعلام می‌کند؛ اگر کاربر PDF بدهد، host پایتون به صورت عمومی (بر اساس `accepts`) PDF را با `pypdfium2` در ۲۰۰ DPI به تصویر رندر می‌کند (بخش ۶.۳ `docs/architecture.md`).
 - `params` را UI به‌صورت خودکار به فرم تبدیل می‌کند: `type` یکی از `integer` | `number` | `string` | `boolean` | `enum`؛ برای `enum` فیلد `options`؛ برای عددی `min`/`max`.
 - مدل‌ها نباید داخل git بروند؛ فقط `url`، `sha256` و `size` در manifest ثبت می‌شوند. URL باید به commit/tag پایدار اشاره کند نه `main`.
 
@@ -80,7 +80,7 @@ fn main() {
 1. نوشتن `hello` در stdout (`protocol: 1`, `id` و `version` برابر manifest).
 2. خواندن `load` و پاسخ `ready` (اختیاری `output_rate`).
 3. برای هر job: `start` → پیام‌های ورودی (`audio_in`/`text_in`/`file_in`) → `end` → `partial`/`progress`/`audio_out` → `result` → `done`.
-4. پاسخ به `cancel` دقیقاً با `cancelled` (نه `done`). هر job دقیقاً یک پیام پایانی دارد: `done`، `cancelled` یا `error`.
+4. پاسخ به `cancel` برای job فعال دقیقاً با `cancelled` (نه `done`). هر job دقیقاً یک پیام پایانی دارد: `done`، `cancelled` یا `error`. استثناهای race: اگر job پیش از رسیدن `cancel` تمام شده باشد، همان پیام پایانی قبلی (`done`/`error`) معتبر است؛ و `cancel` برای job تمام‌شده یا ناشناخته بی‌صدا نادیده گرفته می‌شود، فقط یک خط log روی stderr (`docs/protocol.md` بخش ۴).
 5. پاسخ به `shutdown` یا EOF با خروج کد ۰.
 6. متن، `segments` و `lines` همیشه در payload JSON هستند: `text_in` → `{"text": "..."}`، `partial` → `{"committed": "...", "provisional": "..."}`، `result` → `{"text": "...", "segments": [...], "lines": [...], "meta": {...}}`. اگر payload نتیجه > 8MB است، آن را به چند `result` با `chunk` پیوسته از 0 و `final: true` در آخری تقسیم کنید.
 
@@ -101,19 +101,20 @@ engine-conformance --manifest path/to/my-engine/engine.json
 تست‌های اجباری (جزئیات در `docs/protocol.md` §۱۴):
 1. **load**: هسته `hello` را با `protocol=1`, `id`, `version` درست می‌فرستد و پس از `load`، `ready` می‌دهد.
 2. **job**: `start` → input → `end` → `done` بدون خطا؛ خروجی ساختاری معتبر است.
-3. **cancel**: `start` → چند ورودی → `cancel` → دقیقاً یک `cancelled` در کمتر از ۵ ثانیه، و job بعدی پس از آن درست کار می‌کند.
-4. **ورودی خراب**: frame با JSON نامعتبر یا type ناشناخته یا payload بیش از سقف → `error` با کد مناسب، پروسه کرش نمی‌کند (یا اگر fatal است، پیام درست می‌دهد).
-5. **shutdown**: `shutdown` → خروج با کد ۰ در کمتر از ۳ ثانیه.
-6. **نتیجه بزرگ‌تر از 64KB**: JSON نتیجه بیش از 65,536 بایت باشد (مثلاً OCR چندصد خط) و کامل در payload برسد؛ header کوچک بماند؛ host متن/lines را بیت‌به‌بیت بازسازی کند.
-7. **نتیجه بزرگ‌تر از 8MB**: تقسیم به چند `result` با `chunk` پیوسته و `final: true` در آخرین قطعه؛ هر payload ≤ 8,388,608 بایت؛ host متن و آرایه‌ها را به ترتیب کامل بازسازی کند.
-8. **cancel حین streaming**: `cancel` در میانه ارسال `audio_in` و دریافت `partial`/`audio_out` → دقیقاً یک `cancelled` در کمتر از ۵ ثانیه، هیچ پیام دیگری برای همان job، و job بعدی بدون restart درست کار کند.
-9. **ارسال و دریافت هم‌زمان حجم زیاد**: host پیوسته `audio_in` می‌فرستد در حالی که هسته `audio_out`/`partial`/`progress` تولید می‌کند → بدون deadlock یا از دست رفتن frame، کل bytes ها درست منتقل شوند.
+3. **cancel**: `start` → چند ورودی → `cancel` → دقیقاً یک `cancelled` در کمتر از ۵ ثانیه، و job بعدی پس از آن درست کار می‌کند. اگر job پیش از رسیدن `cancel` تمام شده باشد، `done` یا `error` قبلی همان پایانی معتبر است.
+4. **cancel برای job تمام‌شده یا ناشناخته**: `cancel` برای job پایانی‌شده و برای `job_id` ناموجود → هسته هیچ پیام پروتکلی برنمی‌گرداند (فقط stderr) و job بعدی درست کار می‌کند.
+5. **ورودی خراب**: frame با JSON نامعتبر یا type ناشناخته یا payload بیش از سقف → `error` با کد مناسب، پروسه کرش نمی‌کند (یا اگر fatal است، پیام درست می‌دهد).
+6. **shutdown**: `shutdown` → خروج با کد ۰ در کمتر از ۳ ثانیه.
+7. **نتیجه بزرگ‌تر از 64KB**: JSON نتیجه بیش از 65,536 بایت باشد (مثلاً OCR چندصد خط) و کامل در payload برسد؛ header کوچک بماند؛ host متن/lines را بیت‌به‌بیت بازسازی کند.
+8. **نتیجه بزرگ‌تر از 8MB**: تقسیم به چند `result` با `chunk` پیوسته و `final: true` در آخرین قطعه؛ هر payload ≤ 8,388,608 بایت؛ host متن و آرایه‌ها را به ترتیب کامل بازسازی کند.
+9. **cancel حین streaming**: `cancel` در میانه ارسال `audio_in` و دریافت `partial`/`audio_out` → دقیقاً یک `cancelled` در کمتر از ۵ ثانیه، هیچ پیام دیگری برای همان job، و job بعدی بدون restart درست کار کند.
+10. **ارسال و دریافت هم‌زمان حجم زیاد**: host پیوسته `audio_in` می‌فرستد در حالی که هسته `audio_out`/`partial`/`progress` تولید می‌کند → بدون deadlock یا از دست رفتن frame، کل bytes ها درست منتقل شوند.
 
 `engines/echo` باید همه این تست‌ها را پاس کند و به‌عنوان مثال مرجع استفاده شود.
 
 ## ۴. نصب در برنامه
 
-1. پوشه هسته را در `%APPDATA%\avakit\engines\<id>\` کپی کنید.
+1. پوشه هسته را در `~/.local/share/avakit/engines/<id>/` (یا `$XDG_DATA_HOME/avakit/engines/<id>/`) کپی کنید.
 2. در UI، فهرست هسته‌ها را باز کنید (Registry هنگام start یا با «Scan» پوشه را می‌خواند). هسته بدون rebuild برنامه ظاهر می‌شود.
 3. مدل‌ها را از طریق `/models` (دانلود از URL یا import از فایل) نصب کنید یا داخل پوشه هسته قرار دهید اگر manifest `url` ندارد.
 4. در صفحه بخش مربوطه، هسته و مدل را انتخاب و execute کنید.
@@ -122,10 +123,10 @@ engine-conformance --manifest path/to/my-engine/engine.json
 
 اگر یک هسته STT دوم با id `tinyasr-2` بخواهیم، دقیقاً این‌ها لازم است:
 - **ایجاد شود (جدید):**
-  - `engines/tinyasr-2/engine.json` — manifest با `id: "tinyasr-2"`, `kind: "stt"`, `accepts: [{"type":"audio","rate":16000,"channels":1}]`, `models: [...]`, `params: {...}`، `exec: "engine-tinyasr-2.exe"`.
+  - `engines/tinyasr-2/engine.json` — manifest با `id: "tinyasr-2"`, `kind: "stt"`, `accepts: [{"type":"audio","rate":16000,"channels":1}]`, `models: [...]`, `params: {...}`، `exec: "engine-tinyasr-2"`.
   - `engines/tinyasr-2/Cargo.toml` و `engines/tinyasr-2/src/main.rs` (و در صورت نیاز `vendor/tinyasr` کپی‌شده).
   - مدل‌های آن در manifest با URL/sha256/size (بدون ذخیره در git).
-- **تغییر نکند (هیچ):** هیچ فایلی در `apps/desktop/src-tauri/src/**` (presentation/application/domain/infrastructure)، هیچ فایلی در `apps/desktop/src/**` (UI)، `crates/engine-protocol`, `crates/engine-sdk` (مگر باگ در خود SDK که bugfix جداگانه و مستند شده باشد).
+- **تغییر نکند (هیچ):** هیچ فایلی در `apps/server/avakit/**` (presentation/application/domain/infrastructure پایتون)، هیچ فایلی در `apps/web/src/**` (UI)، `crates/engine-protocol`, `crates/engine-sdk` (مگر باگ در خود SDK که bugfix جداگانه و مستند شده باشد).
 - **ممکن است تغییر کند (فقط داده/config در صورت نیاز):** `tools/engine-conformance` اگر هسته نوع جدیدی از تست لازم داشته باشد؛ `docs/deps.lock.md` برای ثبت نسخه جدید.
 
 یعنی افزودن هسته STT دوم = کپی پوشه + manifest + باینری؛ host و UI خودشان هسته را از Registry می‌خوانند و در انتخابگر هسته صفحه `/stt` نمایش می‌دهند.

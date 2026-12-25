@@ -15,8 +15,8 @@
 
 ## تصمیم
 گزینه ۱:
-- تشخیص با magic `[0x1f, 0x8b]`؛ باز کردن با `flate2::read::GzDecoder`؛ بررسی `sha256` و `size` را manifest برای **فایل دانلودشده** (فشرده) تعریف می‌کند؛ در صورت داشتن `uncompressed_sha256` در manifest بررسی دوم انجام می‌شود (اختیاری، چون PLAN فقط `sha256`/`size` دارد).
-- اعتبارسنجی: برای STT magic `TZF1..TZF5` و `tinyasr::Vad::from_onnx` برای VAD؛ برای بقیه هسته‌ها تست `load` پروتکل.
+- تشخیص با magic `[0x1f, 0x8b]`؛ باز کردن در host پایتون با ماژول `gzip`؛ بررسی `sha256` و `size` را manifest برای **فایل دانلودشده** (فشرده) تعریف می‌کند؛ در صورت داشتن `uncompressed_sha256` در manifest بررسی دوم انجام می‌شود (اختیاری، چون PLAN فقط `sha256`/`size` دارد).
+- اعتبارسنجی: خواندن ۴ بایت اول برای magic `TZF1..TZF5`؛ اعتبارسنجی کامل مدل (شامل `silero_vad.onnx`) با `load` آزمایشی از هسته Rust انجام می‌شود (host پایتون crate `tinyasr` را فراخوانی نمی‌کند).
 - URLها در manifestها به commit pin می‌شوند نه `main` (مثال: `https://raw.githubusercontent.com/amirrezamortazavifard/VoxaLocal/8d642644def2aa88ed47908db3bb71163f25b207/models/en-fa.tzf.gz` و `.../models/silero_vad.onnx.gz`؛ برای Shenava: `https://huggingface.co/Reza2kn/Shenava-Rizeh-v1.6/resolve/ba40e475ebb59484ef5ffbfdd7cb030848525e34/shenava-rizeh-v1.6.tzf`؛ برای pokka: `https://huggingface.co/bgub/pokka/resolve/b446ce463298e0b45565b8885c6ab5d74b5e141e/pokka-mini-q8/...`).
 - هیچ دانلودی بدون کلیک کاربر؛ IPv4 در کد hardcode نمی‌شود.
 - مدل‌ها داخل git نمی‌روند.

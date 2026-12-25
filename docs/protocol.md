@@ -197,7 +197,8 @@ Finishing
 
 Cancelling
   ├─ cancelled ─▶ Loaded                  [پایانی job: cancelled]
-  ├─ error(fatal:false) ─▶ Loaded         [پایانی job: error]
+  ├─ done ─▶ Loaded                       [پایانی job: done — race: job پیش از رسیدن cancel تمام شد]
+  ├─ error(fatal:false) ─▶ Loaded         [پایانی job: error — شامل race: job پیش از cancel خطا داد]
   └─ error(fatal:true)  ─▶ Failed         [پایانی job: error]
 
 هر حالت ── shutdown / EOF ─▶ Exited (exit code 0)
@@ -210,10 +211,14 @@ Cancelling
   - `cancelled`: job به‌دلیل `cancel` متوقف شد.
   - `error`: خطا رخ داد (`code` و `message` مشخص).
 - پس از پیام پایانی، هسته نباید هیچ پیام دیگری (`partial`، `audio_out`، `progress`، `result`، و پیام پایانی دیگر) برای همان `job_id` بفرستد.
-- **`cancel` فقط یک پاسخ پایانی دارد:**
-  - اگر job فعال است: هسته کار را متوقف می‌کند، منابع job را آزاد می‌کند و دقیقاً یک `cancelled` می‌فرستد و به Loaded برمی‌گردد. پس از `cancel` هرگز `done` فرستاده نمی‌شود.
-  - اگر job فعال نباشد (قبلاً پایانی شده یا وجود ندارد): هسته `error` با `job_id` همان و `code: "invalid_state"` می‌فرستد (host آن را نادیده می‌گیرد چون job قبلاً پایانی است).
-  - host پس از ارسال `cancel` دیگر ورودی جدید برای آن job نمی‌فرستد و حداکثر ۵ ثانیه منتظر پیام پایانی می‌ماند. اگر نرسید: پروسه kill و restart می‌شود و host خودش job را با `error` و `code: "timeout"` پایانی می‌کند (باز هم دقیقاً یک پایانی).
+- **`cancel` برای job فعال:**
+  - اگر job فعال است: هسته کار را متوقف می‌کند، منابع job را آزاد می‌کند و دقیقاً یک `cancelled` می‌فرستد و به Loaded برمی‌گردد. هسته پس از دریافت `cancel` عمداً `done` نمی‌فرستد.
+  - **استثنای race:** ممکن است job درست پیش از رسیدن `cancel` تمام شده باشد. در این صورت پیام پایانیِ از پیش تعیین‌شده (`done` یا `error`) همان پیام پایانی یکتای job است و هسته پس از آن هیچ `cancelled` یا پیام دیگری برای همان `job_id` نمی‌فرستد؛ `cancel` بی‌صدا نادیده گرفته می‌شود (بند بعد).
+  - host پس از ارسال `cancel` دیگر ورودی جدید برای همان job نمی‌فرستد و حداکثر ۵ ثانیه منتظر پیام پایانی می‌ماند. اگر پایانی‌ای که می‌رسد `cancelled` باشد، job با وضعیت `cancelled` بسته می‌شود؛ **اگر `done` یا `error` باشد آن را می‌پذیرد و همان را وضعیت نهایی job قرار می‌دهد** (پایانی دوم ساخته نمی‌شود). اگر در ۵ ثانیه هیچ پیامی نرسید: پروسه kill و restart می‌شود و host خودش job را با `error` و `code: "timeout"` پایانی می‌کند (باز هم دقیقاً یک پایانی).
+- **`cancel` برای job تمام‌شده یا ناشناخته:**
+  - هسته `cancel` را **بی‌صدا نادیده می‌گیرد**: هیچ پیام پروتکلی (نه `cancelled`، نه `error`، نه پیام دیگر) نمی‌فرستد و وضعیت هسته تغییر نمی‌کند. فقط یک خط لاگ روی **stderr** می‌نویسد (مثلاً `cancel ignored: job-1 unknown or already finished`).
+  - دلیل: job تمام‌شده پیش‌تر پیام پایانی یکتای خود را دارد و «هر job دقیقاً یک پیام پایانی دارد» نباید با `error`/`invalid_state` نقض شود.
+  - host نیز `cancel` را فقط برای jobهایی می‌فرستد که هنوز پایانی ندارند؛ اگر با این حال cancel برای job پایانی‌شده یا ناشناخته فرستاده شود و پیام `cancelled` یا `error` با همان `job_id` برسد و job از قبل پایانی شده باشد، host آن پیام را بی‌صدا نادیده می‌گیرد (فقط log).
 - `load` فقط در حالت Ready/Loaded مجاز است؛ بارگذاری مجدد مدل جدید یک `load` جدید است (unload ضمنی؛ فقط وقتی job فعال نیست).
 - در حالت Loaded چند job متوالی می‌توان اجرا کرد (یکی در هر زمان برای هر هسته؛ host صف می‌سازد).
 - `shutdown` در هر حالتی پذیرفته می‌شود؛ هسته باید با کد خروج 0 خارج شود. host پس از ۳ ثانیه kill می‌کند.
@@ -227,7 +232,7 @@ Cancelling
 
 ### ۵.۱ در host (`Supervisor` + `ProtocolClient`)
 برای هر هسته سه thread جدا وجود دارد:
-1. **reader**: تنها مالک `ChildStdout`؛ فریم‌ها را می‌خواند، سقف‌ها را اعتبارسنجی می‌کند، `protocol_error` را تشخیص می‌دهد و هر پیام را به job مربوطه تحویل می‌دهد (به‌روزرسانی وضعیت job و emit رویداد Tauri). این thread هرگز منتظر UI یا پردازش قلب می‌ماند نمی‌شود؛ بنابراین هسته هیچ‌گاه به‌خاطر کندی host در خواندن خروجی قفل نمی‌شود.
+1. **reader**: تنها مالک `ChildStdout`؛ فریم‌ها را می‌خواند، سقف‌ها را اعتبارسنجی می‌کند، `protocol_error` را تشخیص می‌دهد و هر پیام را به job مربوطه تحویل می‌دهد (به‌روزرسانی وضعیت job و ارسال رویداد به UI از طریق WebSocket). این thread هرگز منتظر UI یا پردازش قلب می‌ماند نمی‌شود؛ بنابراین هسته هیچ‌گاه به‌خاطر کندی host در خواندن خروجی قفل نمی‌شود.
 2. **writer**: تنها مالک `ChildStdin`؛ از دو کانال bounded می‌خواند:
    - `control_tx` (ظرفیت 16): `cancel`، `end`، `shutdown`، `load`
    - `data_tx` (ظرفیت 256): `audio_in`، `text_in`، `file_in`، `start`
@@ -237,8 +242,8 @@ Cancelling
 رفتار وقتی channel پر است:
 - **`control_tx` پر**: عملاً نمی‌شود (حداکثر 16 پیام کنترلی در صف)؛ فرستنده به صورت blocking send می‌فرستد و هرگز drop نمی‌شود.
 - **`data_tx` پر**: فرستنده (JobQueue یا thread صوت) به صورت blocking با مهلت `SEND_TIMEOUT = 5s` منتظر می‌ماند (`send_timeout`). اگر در ۵ ثانیه جا باز نشد، job با `error` و `code: "timeout"` پایانی می‌شود و host برای آن job `cancel` می‌فرستد؛ هیچ پیام داده‌ای به صورت خاموش drop نمی‌شود.
-- **بافر ضبط میکروفون پر**: callback واقعی `cpal` (بدون allocation) بلوک‌های `[f32; 2048]` را با `try_send` به کانال `bounded(128)` می‌دهد. اگر پر باشد بلوک dropped شود و شمارنده `dropped_blocks` بالا می‌رود. اگر در پایان job `dropped_blocks > 0` باشد، host پایان job را با `error` و `code: "audio_overflow"` اعلام می‌کند (متن partial از دست نمی‌رود و در UI می‌ماند).
-- **reader→UI**: emit رویداد Tauri غیرمسدودکننده است؛ وضعیت job در یک map محافظت‌شده به‌روزرسانی می‌شود.
+- **بافر ضبط میکروفون پر**: میکروفون فقط در مرورگر (`getUserMedia` روی `localhost`) ضبط می‌شود و PCM f32 با WebSocket به host می‌رسد. هر frame صوتی ورودی در کانال `bounded(256)` host برای هسته صف می‌شود. اگر کانال پر باشد، host به‌جای drop کردن خاموش، با backpressure روی WebSocket کند می‌شود یا اگر مهلت `SEND_TIMEOUT = 5s` تمام شود job را با `error` و `code: "audio_overflow"` پایانی می‌کند (متن partial از دست نمی‌رود و در UI می‌ماند).
+- **reader→UI**: ارسال رویداد به WebSocket غیرمسدودکننده است (write به کانال bounded؛ اگر UI کند باشد نباید هسته را قفل کند)؛ وضعیت job در یک map محافظت‌شده به‌روزرسانی می‌شود.
 
 ### ۵.۲ در engine-sdk (`crates/engine-sdk`)
 `engine_sdk::run(engine)` دو thread کمکی و یک thread اصلی می‌سازد:
@@ -266,7 +271,7 @@ Cancelling
 | `protocol_error` | frame خراب، header_len/payload_len بیش از سقف، JSON نامعتبر، فیلد اجباری نبود، chunk نتیجه نامعتبر |
 | `protocol_mismatch` | `hello.protocol` ناسازگار با 1 (host) |
 | `unknown_type` | type پیام ناشناخته |
-| `invalid_state` | پیام در حالت نامناسب (مثلاً `load` در Starting، `cancel` برای job فعال نبودن) |
+| `invalid_state` | پیام در حالت نامناسب (مثلاً `load` در Starting). توجه: `cancel` برای job تمام‌شده یا ناشناخته خطا نیست؛ بی‌صدا نادیده گرفته می‌شود (بخش ۴) |
 | `model_not_found` | `model_id`/`model_dir` موجود نیست یا فایل مدل ناقص است |
 | `model_load_failed` | خطا در بارگذاری مدل |
 | `invalid_input` | ورودی نامعتبر (مثلاً متن خالی، صدای ناقص، تصویر خراب) |
@@ -307,9 +312,9 @@ Cancelling
 ## ۹. مثال کامل یک جلسه STT
 
 ```
-# host spawns engine-tinyasr.exe
+# host spawns engine-tinyasr (لینوکس: ~/.local/share/avakit/engines/tinyasr/engine-tinyasr)
 E→H  {"type":"hello","protocol":1,"id":"tinyasr","version":"0.1.0"}
-H→E  {"type":"load","model_id":"en-fa","model_dir":"C:\\Users\\u\\AppData\\Roaming\\avakit\\models\\tinyasr\\en-fa","params":{"threads":4}}
+H→E  {"type":"load","model_id":"en-fa","model_dir":"/home/u/.local/share/avakit/models/tinyasr/en-fa","params":{"threads":4}}
 E→H  {"type":"ready"}
 H→E  {"type":"start","job_id":"job-1","params":{"language":"fa","beam":4}}
 H→E  {"type":"audio_in","job_id":"job-1","rate":16000,"channels":1,"format":"f32le"}   [payload: 960 samples f32]
@@ -328,17 +333,17 @@ H→E  {"type":"shutdown"}
 
 ```
 E→H  {"type":"hello","protocol":1,"id":"bina","version":"0.1.0"}
-H→E  {"type":"load","model_id":"microscopy","model_dir":"C:\\...\\models\\ocr\\microscopy","params":{"threads":4,"reader":"reader.onnx"}}
+H→E  {"type":"load","model_id":"microscopy","model_dir":"/home/u/.local/share/avakit/models/bina/microscopy","params":{"threads":4,"reader":"reader.onnx"}}
 E→H  {"type":"ready"}
 H→E  {"type":"start","job_id":"job-2-p001","params":{"single":false}}
-H→E  {"type":"file_in","job_id":"job-2-p001","path":"C:\\Users\\u\\AppData\\Roaming\\avakit\\artifacts\\job-2\\page-001.png","mime":"image/png"}
+H→E  {"type":"file_in","job_id":"job-2-p001","path":"/home/u/.local/share/avakit/artifacts/job-2/page-001.png","mime":"image/png"}
 H→E  {"type":"end","job_id":"job-2-p001"}
 E→H  {"type":"progress","job_id":"job-2-p001","fraction":1.0}
 E→H  {"type":"result","job_id":"job-2-p001","chunk":0,"final":true}   [payload: {"text":"...","lines":[{"box":[10.0,20.0,300.0,60.0],"text":"...","confidence":0.93,"detector":"det_main.onnx"}]}]
 E→H  {"type":"done","job_id":"job-2-p001"}
 ```
 
-برای یک PDF دوصفحه‌ای، host صفحه‌ها را با pdfium در 200 DPI رندر می‌کند و دو job جدا می‌فرستد: `job-2-p001` و `job-2-p002` (بخش ۴.۴). تجمیع نتیجه در host انجام می‌شود (بخش `جدول ۶` اسناد معماری، `docs/architecture.md` §۶.۳).
+برای یک PDF دوصفحه‌ای، host پایتون صفحه‌ها را با `pypdfium2` در 200 DPI رندر می‌کند و دو job جدا می‌فرستد: `job-2-p001` و `job-2-p002`. تجمیع نتیجه در host انجام می‌شود (`docs/architecture.md` §۶.۳).
 
 ## ۱۱. مثال جلسه TTS (streaming)
 
@@ -381,17 +386,34 @@ E→H  {"type":"cancelled","job_id":"job-5"}
 # هیچ پیام دیگری برای job-5 نمی‌آید؛ هسته در حالت Loaded منتظر job بعدی است
 ```
 
+### ۱۳.۱ مثال race: job پیش از رسیدن `cancel` تمام می‌شود
+
+```
+H→E  {"type":"start","job_id":"job-6","params":{}}
+H→E  {"type":"audio_in","job_id":"job-6","rate":16000,"channels":1,"format":"f32le"}   [payload]
+H→E  {"type":"end","job_id":"job-6"}
+E→H  {"type":"result","job_id":"job-6","chunk":0,"final":true}   [payload]
+E→H  {"type":"done","job_id":"job-6"}
+H→E  {"type":"cancel","job_id":"job-6"}
+# هسته cancel را بی‌صدا نادیده می‌گیرد؛ فقط stderr، مثلاً:
+#   cancel ignored: job-6 unknown or already finished
+# هیچ پیامی روی stdout نمی‌آید؛ host job-6 را با وضعیت done نگه می‌دارد
+H→E  {"type":"cancel","job_id":"job-does-not-exist"}
+# باز هم هیچ پیامی روی stdout نمی‌آید؛ هسته در حالت Loaded منتظر job بعدی است
+```
+
 ## ۱۴. تست‌های conformance اجباری (برای `tools/engine-conformance`)
 
 هر هسته باید این موارد را پاس کند:
 1. **load**: `hello` با `protocol=1`, `id`, `version` درست و سپس پاسخ `ready` به `load`.
 2. **job**: `start` → ورودی → `end` → پیام‌های نتیجه → دقیقاً یک پایانی `done`؛ payload نتیجه ساختار معتبر دارد.
-3. **cancel**: `start` → چند ورودی → `cancel` → دقیقاً یک `cancelled` در کمتر از ۵ ثانیه، بدون هیچ پیام دیگر برای همان `job_id`؛ job بعدی درست کار می‌کند.
-4. **ورودی خراب**: frame با JSON نامعتبر، type ناشناخته، یا payload بیش از سقف → `error` با کد مناسب؛ پروسه کرش نمی‌کند.
-5. **shutdown**: `shutdown` → خروج با کد ۰ در کمتر از ۳ ثانیه.
-6. **نتیجه بزرگ‌تر از 64KB** (مرز سقف هدر): خروجی‌ای که JSON نتیجه آن بیش از 65,536 بایت است (مثلاً OCR با خطوط زیاد یا متن بلند) باید کامل در `payload` برسد، header کوچک بماند، و host متن/lines را بیت‌به‌بیت بازسازی کند.
-7. **نتیجه بزرگ‌تر از 8MB**: هسته نتیجه را به چند `result` با `chunk` پیوسته از 0 و `final: true` فقط در آخرین قطعه تقسیم کند؛ host متن و آرایه‌ها را به ترتیب کامل بازسازی کند؛ هر payload ≤ 8,388,608 بایت باشد.
-8. **cancel حین streaming**: در میانه ارسال پیوسته `audio_in` و دریافت `partial`/`audio_out`، `cancel` فرستاده می‌شود؛ هسته در ۵ ثانیه `cancelled` می‌دهد، هیچ پیام دیگری پس از آن نمی‌آید، و job بعدی بدون restart درست کار می‌کند.
-9. **ارسال و دریافت هم‌زمان حجم زیاد**: host پیوسته `audio_in` می‌فرستد (مثلاً چند برابر حجم ورودی) در حالی که هسته `audio_out`/`partial`/`progress` تولید می‌کند؛ هیچ deadlock، از دست رفتن frame، یا نقض سقف رخ ندهد و total bytes دریافتی و ارسالی مطابق باشد.
+3. **cancel**: `start` → چند ورودی → `cancel` → دقیقاً یک `cancelled` در کمتر از ۵ ثانیه، بدون هیچ پیام دیگر برای همان `job_id`؛ job بعدی درست کار می‌کند. اگر در race پیام پایانی‌ای که قبل از `cancel` تعیین شده (`done` یا `error`) برسد، همان یک پایانی پذیرفته است و پیام دیگری نباید بیاید.
+4. **cancel برای job تمام‌شده یا ناشناخته**: پس از پایان یک job (`done`/`cancelled`/`error`)، `cancel` با همان `job_id` و سپس `cancel` با یک `job_id` ناموجود فرستاده می‌شود → هسته هیچ پیام پروتکلی برنمی‌گرداند (نه `cancelled`، نه `error`)، پروسه کرش نمی‌کند، و job بعدی درست کار می‌کند. (لاگ روی stderr آزاد است.)
+5. **ورودی خراب**: frame با JSON نامعتبر، type ناشناخته، یا payload بیش از سقف → `error` با کد مناسب؛ پروسه کرش نمی‌کند.
+6. **shutdown**: `shutdown` → خروج با کد ۰ در کمتر از ۳ ثانیه.
+7. **نتیجه بزرگ‌تر از 64KB** (مرز سقف هدر): خروجی‌ای که JSON نتیجه آن بیش از 65,536 بایت است (مثلاً OCR با خطوط زیاد یا متن بلند) باید کامل در `payload` برسد، header کوچک بماند، و host متن/lines را بیت‌به‌بیت بازسازی کند.
+8. **نتیجه بزرگ‌تر از 8MB**: هسته نتیجه را به چند `result` با `chunk` پیوسته از 0 و `final: true` فقط در آخرین قطعه تقسیم کند؛ host متن و آرایه‌ها را به ترتیب کامل بازسازی کند؛ هر payload ≤ 8,388,608 بایت باشد.
+9. **cancel حین streaming**: در میانه ارسال پیوسته `audio_in` و دریافت `partial`/`audio_out`، `cancel` فرستاده می‌شود؛ هسته در ۵ ثانیه `cancelled` می‌دهد، هیچ پیام دیگری پس از آن نمی‌آید، و job بعدی بدون restart درست کار می‌کند.
+10. **ارسال و دریافت هم‌زمان حجم زیاد**: host پیوسته `audio_in` می‌فرستد (مثلاً چند برابر حجم ورودی) در حالی که هسته `audio_out`/`partial`/`progress` تولید می‌کند؛ هیچ deadlock، از دست رفتن frame، یا نقض سقف رخ ندهد و total bytes دریافتی و ارسالی مطابق باشد.
 
 `engines/echo` باید همهٔ این تست‌ها را پاس کند و به‌عنوان مثال مرجع استفاده شود.

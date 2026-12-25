@@ -22,7 +22,7 @@
 - typeهای پیام و فیلدها در `docs/protocol.md`.
 - نام‌های تکراری حل شد: `audio_in` (host→engine) و `audio_out` (engine→host)؛ تصمیم کاربر در تأیید مرحله ۰: «با audio_in و audio_out موافقم. در مرحله ۱ اعمال کن.» قبلاً هر دو جهت `audio` نام داشتند که در PLAN جدول ۳.۲ آمده بود.
 - header فقط کنترلی و کوچک است (≤ 64KB)؛ **متن، `segments` و `lines` در payload به صورت JSON UTF-8** می‌آیند: `text_in` → `{"text": "..."}`؛ `partial` → `{"committed": "...", "provisional": "..."}`؛ `result` → `{"text": "...", "segments": [...], "lines": [...], "meta": {...}}`. صوت هم payload خام PCM f32 LE است. نتیجه > 8MB با چند `result` و فیلدهای `chunk`/`final` تقسیم می‌شود (docs/protocol.md §3.3).
-- هر job دقیقاً یک پیام پایانی دارد: `done` | `cancelled` | `error`. لغو فقط با `cancelled` پاسخ داده می‌شود (نه `done`).
+- هر job دقیقاً یک پیام پایانی دارد: `done` | `cancelled` | `error`. لغو job فعال فقط با `cancelled` پاسخ داده می‌شود (نه `done`). اگر job پیش از رسیدن `cancel` تمام شده باشد، پایانی قبلی (`done`/`error`) معتبر است؛ `cancel` برای job تمام‌شده یا ناشناخته بی‌صدا نادیده گرفته می‌شود و فقط روی stderr لاگ می‌شود (اصلاح مرحله ۱؛ `docs/protocol.md` بخش ۴).
 - هر هسته در هر زمان یک job فعال دارد؛ channelها bounded هستند (data 256، control 16) و threadهای reader/writer/inference جدا هستند (docs/protocol.md §5).
 
 ## دلیل اصلی

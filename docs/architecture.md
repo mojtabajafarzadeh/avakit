@@ -1,34 +1,36 @@
 # معماری avakit
 
-سند مرجع معماری اپ دسکتاپ آفلاین `avakit` (Windows x64, Windows 10/11).
+سند مرجع معماری وب‌اپ محلی آفلاین `avakit` روی Linux/WSL (Ubuntu 24.04، x86_64) با UI در مرورگر.
 
 ## ۱. نمای کلی (Context)
 
-`avakit` یک اپ دسکتاپ ویندوز است که چهار بخش پردازش محلی دارد:
+`avakit` یک وب‌اپ محلی آفلاین است (سرور روی لینوکس/WSL اجرا می‌شود و UI در مرورگر باز می‌شود) که چهار بخش پردازش محلی دارد:
 - **STT** (تبدیل گفتار به متن + زمان‌بندی)
 - **TTS** (تبدیل متن به گفتار)
 - **Denoise** (حذف نویز از صوت)
 - **OCR** (خواندن متن از تصویر/PDF)
 
-هر بخش یک **هسته (engine)** است که به صورت **پروسه جدا (sidecar)** اجرا می‌شود. Host (Rust + Tauri) هیچ کتابخانه inference را link نمی‌کند. UI (React) هیچ منطق مخصوص هسته‌ای ندارد و فقط از manifest هر هسته برای ساخت فرم‌ها استفاده می‌کند.
+هر بخش یک **هسته (engine)** است که به صورت **پروسه جدا (sidecar)** اجرا می‌شود. Host (Python + FastAPI + WebSocket + SQLite) هیچ کتابخانه inference را link یا import نمی‌کند. UI (React در مرورگر) هیچ منطق مخصوص هسته‌ای ندارد و فقط از manifest هر هسته برای ساخت فرم‌ها استفاده می‌کند.
 
 ```
 ┌────────────────────────────────────────────────────────────────────┐
-│  React UI (apps/desktop/src)  ── Tauri commands / events ──┐   │
-│  /stt /denoise /tts /ocr /pipelines /library /models /settings  │
-└──────────────────────────────┬─────────────────────────────────────┘
-                               │ IPC
+│  React UI (apps/web/src) ── HTTP REST + WebSocket (localhost) ──┐│
+│  /stt /denoise /tts /ocr /pipelines /library /models /settings  ││
+└──────────────────────────────┬─────────────────────────────────────┘│
+                               │
 ┌──────────────────────────────▼─────────────────────────────────────┐
-│  Rust Host (apps/desktop/src-tauri)                              │
-│  presentation ─▶ application ─▶ domain ─▶ infrastructure         │
+│  Python Host (apps/server/avakit)  FastAPI + WebSocket + SQLite  │
+│  presentation ─▶ application (ports) ─▶ domain                   │
+│                    ▲                                               │
+│                    └── infrastructure (پیاده‌ساز portها)            │
 │  EngineRegistry · Supervisor · JobQueue · Router · AudioIO ·     │
-│  ArtifactStore · ModelManager · PipelineRunner · Settings         │
+│  ArtifactStore · ModelManager · PipelineRunner · Settings        │
 └──────────────────────────────┬─────────────────────────────────────┘
                                │ Engine Protocol v1 (stdin/stdout framed)
    ┌───────────────────────────┼───────────────────────────┬────────┐
    ▼                           ▼                           ▼        ▼
 engine-tinyasr  (stt)   engine-pokka (tts)   engine-dpdfnet (denoise)  engine-bina (ocr)
-   (procsess per engine, manifest engine.json, models on disk)
+   (process per engine, manifest engine.json, models on disk)
 ```
 
 ## ۲. قواعد معماری ثابت (از AGENTS.md)
@@ -40,45 +42,45 @@ engine-tinyasr  (stt)   engine-pokka (tts)   engine-dpdfnet (denoise)  engine-bi
 5. بعد از نصب مدل‌ها برنامه بدون اینترنت کار می‌کند. تنها ترافیک مجاز: دانلود مدل با کلیک کاربر.
 6. هیچ مدلی داخل git نمی‌رود.
 
-## ۳. لایه‌ها در host (`apps/desktop/src-tauri/src`)
+## ۳. لایه‌ها در host (`apps/server/avakit`)
 
 | لایه | مسئولیت | قواعد وابستگی |
 |---|---|---|
-| **presentation** (Tauri commands/events) | تبدیل command/event به فراخوانی application، DTOهای JSON برای UI | فقط به application وابسته؛ هیچ منطق هسته‌ای ندارد |
-| **application** | use caseها: `RunJob`, `CancelJob`, `SendArtifactTo`, `RunPipeline`, `InstallEngine`, `InstallModel`, `ImportAudio`؛ **تعریف portها (traitها)** در `application/ports.rs` | فقط به domain و portهای خودش وابسته؛ هیچ API مخصوص tinyasr/pokka/... ندارد |
-| **domain** | `Artifact`, `ArtifactKind`, `EngineDescriptor`, `EngineManifest`, `Job`, `JobStatus`, `Pipeline`, `PipelineStep`, `Protocol` types، خطاهای دامنه | خالص، بدون IO، بدون Tauri، بدون SQLite/HTTP |
-| **infrastructure** | `ProcessSupervisor` (spawn/kill/restart)، `ProtocolClient` (framing روی stdio)، `EngineRegistry` (scan/parse manifest)، `ArtifactStore` (SQLite + فایل)، `ModelManager` (دانلود/import/hash)، `AudioIO` (cpal/symphonia/opus/rubato)، `JobQueue`، `Router`، `PipelineRunner`، `PipelineStore`، `SettingsStore`، `ProductStore` | **پیاده‌سازی portهایی است که در application (و برای typeهای خالص در domain) تعریف شده‌اند**؛ به application و domain وابسته است، نه برعکس |
+| **presentation** (FastAPI routers + WebSocket handlers) | تبدیل route/request به فراخوانی application، DTOهای JSON (Pydantic) برای UI | فقط به application وابسته؛ هیچ منطق هسته‌ای ندارد |
+| **application** | use caseها: `RunJob`, `CancelJob`, `SendArtifactTo`, `RunPipeline`, `InstallEngine`, `InstallModel`, `ImportAudio`؛ **تعریف portها** (Python `typing.Protocol`/ABC) در `application/ports.py` | فقط به domain و portهای خودش وابسته؛ هیچ API مخصوص tinyasr/pokka/... ندارد |
+| **domain** | `Artifact`, `ArtifactKind`, `EngineDescriptor`, `EngineManifest`, `Job`, `JobStatus`, `Pipeline`, `PipelineStep`, typeهای پروتکل، خطاهای دامنه | خالص، بدون IO، بدون FastAPI، بدون SQLite/HTTP |
+| **infrastructure** | `ProcessSupervisor` (spawn/kill/restart با `asyncio`/`subprocess` و process group)، `ProtocolClient` (framing روی stdio)، `EngineRegistry` (scan/parse manifest)، `ArtifactStore` (SQLite + فایل)، `ModelManager` (دانلود/import/hash)، `AudioIO` (ffmpeg decode/resample + pypdfium2)، `JobQueue`، `Router`، `PipelineRunner`، `PipelineStore`، `SettingsStore`، `ProductStore` | **پیاده‌سازی portهایی است که در application (و برای typeهای خالص در domain) تعریف شده‌اند**؛ به application و domain وابسته است، نه برعکس |
 
 قواعد لایه‌بندی:
-- **portها (traitها) در `application/ports.rs` تعریف می‌شوند** (و برای typeهای کاملاً خالص در `domain`): `EngineRegistryPort`, `SupervisorPort`, `ArtifactStorePort`, `ModelManagerPort`, `AudioIoPort`, `PipelineStorePort`, `SettingsStorePort`, `ClockPort`. لایه `infrastructure` این traitها را پیاده می‌کند و به application/domain وابسته است؛ application به هیچ ماژول مشخصی از infrastructure وابسته نیست و فقط traitها را می‌شناسد. این وابستگی معکوس (Dependency Inversion) به تست application با fakeها و جلوگیری از قفل‌شدن application به frameworkها کمک می‌کند.
+- **portها (Protocolها/ABCها) در `application/ports.py` تعریف می‌شوند** (و برای typeهای کاملاً خالص در `domain`): `EngineRegistryPort`, `SupervisorPort`, `ArtifactStorePort`, `ModelManagerPort`, `AudioIoPort`, `PipelineStorePort`, `SettingsStorePort`, `ClockPort`. لایه `infrastructure` این portها را پیاده می‌کند و به application/domain وابسته است؛ application به هیچ ماژول مشخصی از infrastructure وابسته نیست و فقط portها را می‌شناسد. این وابستگی معکوس (Dependency Inversion) به تست application با fakeها و جلوگیری از قفل‌شدن application به frameworkها کمک می‌کند.
 - `presentation` فقط به application وابسته است و نمی‌تواند مستقیم به `infrastructure` دسترسی داشته باشد.
-- `domain` به هیچ crate دیگر (به‌جز std/serde) وابسته نیست.
+- `domain` به هیچ کتابخانه خارجی (به‌جز stdlib و Pydantic در صورت نیاز) وابسته نیست.
 - هیچ فایلی در host نام هسته‌های مشخص (`tinyasr`, `pokka`, `dpdfnet`, `bina`) را hardcode نمی‌کند. نام‌ها فقط در manifest و داده کاربر هستند.
 
 ### روش تست هر لایه
 | لایه | روش تست |
 |---|---|
-| domain | unit test خالص (Rust `#[test]`); تست‌های property برای Artifact/Manifest/Protocol schema |
-| application | unit test با fake/mock traitهای infrastructure (بدون process واقعی) |
-| infrastructure | integration test با `engines/echo` واقعی روی stdio؛ تست SQLite با دیتابیس در حافظه/فایل موقت؛ تست ModelManager با HTTP server محلی/فایل موقت؛ تست AudioIO با فایل‌های نمونه WAV/MP3/OGG/FLAC/M4A |
-| presentation | تست commandهای Tauri (توابع Rust) + تست UI با `npm run lint && npm run build`؛ E2E دستی روی ویندوز |
+| domain | unit test خالص با `pytest`؛ تست‌های property برای Artifact/Manifest/Protocol schema |
+| application | unit test با fake/mock portهای infrastructure (بدون process واقعی) |
+| infrastructure | integration test با `engines/echo` واقعی روی stdio؛ تست SQLite با دیتابیس در حافظه/فایل موقت؛ تست ModelManager با HTTP server محلی/فایل موقت؛ تست AudioIO با فایل‌های نمونه WAV/MP3/OGG/FLAC/M4A و PDF نمونه |
+| presentation | تست endpointهای FastAPI با `httpx`/`TestClient` و WebSocket با `TestClient.websocket_connect`؛ UI با `npm run lint && npm run build`؛ E2E دستی در مرورگر روی `localhost` |
 | sidecar (engine) | `tools/engine-conformance` برای هر هسته (از جمله echo) |
-| UI | build با `npm run lint && npm run build`؛ تست کامپوننت (مثلاً Vitest + Testing Library) در کارت ۳ تصمیم‌گیری می‌شود؛ E2E دستی روی ویندوز |
+| UI | build با `npm run lint && npm run build`؛ تست کامپوننت (مثلاً Vitest + Testing Library) در کارت ۳ تصمیم‌گیری می‌شود؛ E2E دستی در مرورگر |
 
 ## ۴. اجزای اصلی Host
 
 | جزء | مسئولیت |
 |---|---|
-| `EngineRegistry` | اسکن `%APPDATA%\avakit\engines\<id>\engine.json` و resources همراه installer؛ parse/validate manifest؛ فهرست `EngineDescriptor`ها |
-| `Supervisor` | چرخه عمر هر پروسه هسته: spawn، stdin/stdout pipes، timeout، restart خودکار یکبار پس از crash، سپس خطای UI؛ kill در shutdown؛ Windows Job Object برای جلوگیری از پروسه یتیم |
+| `EngineRegistry` | اسکن `~/.local/share/avakit/engines/<id>/engine.json` (یا `$XDG_DATA_HOME/avakit/...`)؛ parse/validate manifest؛ فهرست `EngineDescriptor`ها |
+| `Supervisor` | چرخه عمر هر پروسه هسته: spawn با `start_new_session=True`، stdin/stdout pipes، timeout، restart خودکار یکبار پس از crash، سپس خطای UI؛ kill با `os.killpg` در shutdown برای جلوگیری از پروسه یتیم |
 | `ProtocolClient` | framing Engine Protocol v1 (خواندن/نوشتن frame)، مهلت‌ها، اعتبارسنجی اندازه، نگاشت خطاهای پروتکل |
 | `JobQueue` | صف کارها، bounded channel، لغو کار، ردیابی وضعیت و progress |
-| `ArtifactStore` | ایجاد/خواندن/حذف Artifact در SQLite + فایل؛ زنجیره `parent_id`؛ تولید file پایدار زیر `%APPDATA%\avakit\artifacts` |
-| `Router` | ساخت فهرست مقصد «ارسال به…» از `accepts` هسته‌های نصب‌شده؛ تبدیل kind/format در صورت لزوم؛ ساخت Artifact مشتق با `parent_id` |
-| `AudioIO` | ضبط میکروفون با `cpal`، تبدیل sample rate با `rubato`، decode فایل‌ها (WAV/MP3/OGG/FLAC/M4A)، خروجی PCM f32 mono؛ پخش صدا |
+| `ArtifactStore` | ایجاد/خواندن/حذف Artifact در SQLite + فایل؛ زنجیره `parent_id`؛ تولید file پایدار زیر `~/.local/share/avakit/artifacts` |
+| `Router` | ساخت فهرست مقصد «ارسال به…» از `accepts` هسته‌های نصب‌شده؛ آماده‌سازی ورودی بر اساس `accepts` (decode/resample صوت با ffmpeg، رندر PDF با pypdfium2)؛ ساخت Artifact مشتق با `parent_id` |
+| `AudioIO` | decode و تبدیل sample rate فایل‌های صوتی (WAV/MP3/OGG/FLAC/M4A) با `ffmpeg` به PCM f32 mono؛ رندر PDF به تصویر ۲۰۰ DPI با `pypdfium2`؛ پخش صدا در مرورگر (HTMLAudioElement) |
 | `ModelManager` | دانلود مدل با resume و بررسی SHA256، import از فایل محلی، پشتیبانی فایل‌های `.gz`، مدیریت لایسنس و هشدارها، محل ذخیره مدل‌ها |
 | `PipelineRunner` | اجرای زنجیره خطی presetها؛ حفظ خروجی مراحل قبل در صورت خطا؛ هر مرحله Artifact می‌سازد |
-| `SettingsStore` | تنظیمات برنامه (hotkey، میکروفون، مسیرها، threads، لاگ) |
+| `SettingsStore` | تنظیمات برنامه (میکروفون مرورگر، مسیرها، threads، لاگ) |
 
 ## ۵. جهت وابستگی‌ها
 
@@ -92,13 +94,14 @@ presentation ──▶ application ──▶ domain
 - `engine-protocol` crate مشترک host و هسته‌ها است و فقط type/framing دارد.
 - `engine-sdk` به `engine-protocol` وابسته است و در هر sidecar استفاده می‌شود.
 - `fa-text` فقط در هسته TTS و در تست‌ها استفاده می‌شود.
-- هسته‌ها از `domain` یا `application` import نمی‌کنند (فقط `engine-protocol`/`engine-sdk`).
+- هسته‌ها (Rust) از host پایتون (`domain`/`application`) import نمی‌کنند (فقط `engine-protocol`/`engine-sdk`).
+- crateهای Rust در `crates/` و `engines/` هستند؛ host پایتون هیچ crate Rust را کامپایل یا link نمی‌کند (قانون ۱).
 
 ## ۶. جریان داده (Data Flow)
 
 ### مسیر یک کار تک‌بخشی
 ```
-UI: انتخاب هسته/مدل/ورودی → Tauri command (run_job / start_job)
+UI: انتخاب هسته/مدل/ورودی → FastAPI endpoint (POST /api/jobs)
   → application::RunJob
     → EngineRegistry::get(engine_id) → manifest
     → Supervisor::ensure_running(engine_id) → spawn sidecar
@@ -123,9 +126,9 @@ UI: انتخاب هسته/مدل/ورودی → Tauri command (run_job / start_j
 4. هیچ بخشی مستقیماً از بخش دیگر import نمی‌کند؛ فقط Artifact در گردش است.
 
 ### ۶.۱ هم‌روندی host و engine
-- host برای هر هسته: یک thread خواننده stdout، یک thread نویسنده stdin، یک thread لاگ stderr. جزئیات کامل در `docs/protocol.md` §۵.
+- host پایتون برای هر هسته: یک task/asyncio reader روی stdout، یک writer روی stdin، و یک reader لاگ stderr. جزئیات کامل مدل هم‌روندی و کانال‌های bounded در `docs/protocol.md` §۵.
 - `cancel` از کانال کنترلی جدا (اولویت‌دار) ارسال می‌شود و هسته آن را با پرچم اتمیک حین پردازش می‌خواند.
-- هر job دقیقاً یک پیام پایانی دارد: `done` | `cancelled` | `error`.
+- هر job دقیقاً یک پیام پایانی دارد: `done` | `cancelled` | `error`. پس از ارسال `cancel`، host با race مواجه می‌شود: اگر job پیش از رسیدن `cancel` تمام شده باشد `done`/`error` می‌رسد و host همان را وضعیت نهایی می‌گیرد؛ `cancel` برای job تمام‌شده یا ناشناخته بی‌صدا نادیده گرفته می‌شود (فقط log روی stderr). جزئیات در `docs/protocol.md` بخش ۴.
 
 ### ۶.۲ ورودی‌ها و تبدیل‌ها
 - `file_in`: فقط برای فایل‌هایی که host از قبل روی دیسک آماده کرده (مثلاً رندر PDF یا فایل Artifact).
@@ -133,10 +136,10 @@ UI: انتخاب هسته/مدل/ورودی → Tauri command (run_job / start_j
 
 ### ۶.۳ آماده‌سازی ورودی و رندر PDF (قاعده عمومی)
 1. **آماده‌سازی بر اساس manifest:** `Router` نوع Artifact منبع را با `accepts` هسته مقصد مقایسه می‌کند:
-   - `audio` → هسته `audio` می‌پذیرد: host فایل را با `AudioIO` decode می‌کند و اگر نرخ موردنیاز متفاوت باشد با `rubato` به نرخ مورد انتظار هسته تبدیل می‌کند (`accepts[].rate` یا `ready.output_rate`).
+   - `audio` → هسته `audio` می‌پذیرد: host فایل را با `AudioIO` (ffmpeg) decode می‌کند و اگر نرخ موردنیاز متفاوت باشد با ffmpeg به نرخ مورد انتظار هسته تبدیل می‌کند (`accepts[].rate` یا `ready.output_rate`). خروجی TTS (۲۴۰۰۰ Hz) برای STT (۱۶۰۰۰ Hz) هم با همین مسیر ffmpeg تبدیل می‌شود؛ هیچ هسته‌ای به resampler دستی وابسته نیست.
    - `text` → هسته `text` می‌پذیرد: متن مستقیم در `text_in`.
    - `image` → هسته `image` می‌پذیرد: فایل تصویر در `file_in`.
-   - `pdf` → اگر هسته `pdf` را در `accepts` دارد: فایل در `file_in`. اگر هسته فقط `image` دارد (مثل هسته OCR): host PDF را با `pdfium-render` + `pdfium.dll` (نسخه `chromium/8230` بدون V8) صفحه‌به‌صفحه در **۲۰۰ DPI** رندر می‌کند و نام هر صفحه را با الگوی `<artifact-id>-p001.png`، `<artifact-id>-p002.png`، … (سه رقم با صفر ابتدایی، شروع از ۱) در پوشه موقت job ذخیره می‌کند.
+   - `pdf` → اگر هسته `pdf` را در `accepts` دارد: فایل در `file_in`. اگر هسته فقط `image` دارد (مثل هسته OCR): host PDF را با `pypdfium2` (PDFium) صفحه‌به‌صفحه در **۲۰۰ DPI** (`scale = 200/72`) رندر می‌کند و نام هر صفحه را با الگوی `<artifact-id>-p001.png`، `<artifact-id>-p002.png`، … (سه رقم با صفر ابتدایی، شروع از ۱) در پوشه موقت job ذخیره می‌کند.
 2. **اجرای چند صفحه‌ای:** هر صفحه یک job جدا با همان `params` و `job_id` مستقل است که به ترتیب شماره صفحه اجرا می‌شوند. اگر یک صفحه خطا بدهد، صفحات قبلی حفظ می‌شوند (خروجی Artifactهای جداگانه در Library با `parent_id` به PDF اصلی) و خطا برای همان صفحه گزارش می‌شود.
 3. **تجمیع نتیجه:**
    - خروجی خام هر صفحه یک Artifact از نوع `text` است با `text` صفحه و `meta_json` شامل `{"page": n, "page_count": N, "source_artifact_id": "<id pdf>", "lines": [...], "detector": "..."}`.
@@ -151,8 +154,8 @@ UI: انتخاب هسته/مدل/ورودی → Tauri command (run_job / start_j
 - `stt → tts`
 خطا در هر مرحله خروجی مراحل قبل را حفظ می‌کند و Artifactهای ساخته‌شده در Library می‌مانند.
 
-### Dictation سراسری
-hotkey (`Ctrl+Shift+B`) → پنجره شناور non-activating → ضبط `cpal` → resample → STT → paste در پنجره فعال. focus نباید دزدیده شود.
+### میکروفون در مرورگر (در نسخه ۱)
+ضبط میکروفون فقط در مرورگر با `navigator.mediaDevices.getUserMedia` روی `localhost` (Secure Context) انجام می‌شود و PCM خام f32 با WebSocket به host ارسال می‌شود. هیچ ضبط صدای native (cpal/sounddevice/libasound2-dev) در host نیست. dictation سراسری، hotkey و پنجره شناور از نسخه ۱ حذف شده‌اند.
 
 ## ۷. مدیریت پروسه و خطا
 
@@ -163,8 +166,8 @@ hotkey (`Ctrl+Shift+B`) → پنجره شناور non-activating → ضبط `cpa
 | `load` | timeout 60 ثانیه؛ خطای `load_failed` یا `model_not_found` به UI |
 | crash (exit غیرعادی) در حین job | Supervisor یک بار restart خودکار می‌کند؛ اگر دوباره شکست خورد یا job در حال اجرا بود: `engine_crashed` به UI، job با وضعیت `failed` نگه داشته می‌شود و خروجی‌های partial قبلی حفظ می‌شوند |
 | crash در حالت idle | یک restart خودکار؛ در صورت شکست، هسته در وضعیت `unavailable` |
-| cancel | host `cancel(job_id)` می‌فرستد؛ اگر هسته در مهلت مشخص پاسخ نداد (پیش‌فرض 5 ثانیه) پروسه kill و restart می‌شود |
-| بستن برنامه | supervisor `shutdown` می‌فرستد، 3 ثانیه صبر، سپس kill؛ Windows Job Object همه فرزندان را می‌بندد تا پروسه یتیم نماند |
+| cancel | host `cancel(job_id)` می‌فرستد؛ پایانی مورد انتظار `cancelled` است، ولی در race `done` یا `error` هم پذیرفته می‌شود؛ `cancel` برای job پایانی‌شده/ناشناخته بی‌صدا نادیده گرفته می‌شود؛ اگر هسته در مهلت مشخص (پیش‌فرض 5 ثانیه) هیچ پایانی نداد پروسه kill و restart می‌شود |
+| بستن برنامه | supervisor `shutdown` می‌فرستد، 3 ثانیه صبر، سپس kill؛ kill روی process group (`os.killpg`) همه فرزندان را می‌بندد تا پروسه یتیم نماند |
 | خروجی بیش از سقف | frame با `header_len > 64KB` یا `payload_len > 8MB` → `protocol_error` و بستن اتصال |
 | stderr | فقط برای لاگ، در فایل لاگ برنامه ذخیره می‌شود؛ هرگز به عنوان پیام پروتکل خوانده نمی‌شود |
 | بیکاری | پس از 5 دقیقه بیکاری هسته unload و پروسه متوقف می‌شود (کارت ۱۸) |
@@ -180,19 +183,19 @@ CREATE TABLE artifacts(
 ```
 - `kind` دقیقاً چهار مقدار دارد؛ نوع جدید لازم نیست.
 - `meta_json` برای هر نوع حداقل شامل: `mime`, `duration_ms`, `sample_rate`, `channels`, `language`, `segments`/`lines`، `engine_id`, `model_id`, `params`.
-- فایل‌های حجیم (audio/image/pdf) روی دیسک در `%APPDATA%\avakit\artifacts\<artifact-id>.<ext>` نگه داشته می‌شوند و `path` نسبی/مطلق آن است.
-- `accepts` هسته OCR فقط `[{"type":"image"}]` است. تبدیل `pdf` به تصویر قاعده **عمومی host** است، نه مخصوص باینا: اگر Artifact از نوع `pdf` به هسته‌ای فرستاده شود که `image` را در `accepts` دارد ولی `pdf` را ندارد، host ابتدا PDF را با `pdfium-render` و `pdfium.dll` به صفحات تصویری ۲۰۰ DPI تبدیل می‌کند و برای هر صفحه یک job با همان `params` اجرا می‌کند. جزئیات شماره‌گذاری و تجمیع در §۶.۳.
+- فایل‌های حجیم (audio/image/pdf) روی دیسک در `~/.local/share/avakit/artifacts/<artifact-id>.<ext>` نگه داشته می‌شوند و `path` نسبی/مطلق آن است.
+- `accepts` هسته OCR فقط `[{"type":"image"}]` است. تبدیل `pdf` به تصویر قاعده **عمومی host** است، نه مخصوص باینا: اگر Artifact از نوع `pdf` به هسته‌ای فرستاده شود که `image` را در `accepts` دارد ولی `pdf` را ندارد، host ابتدا PDF را با `pypdfium2` به صفحات تصویری ۲۰۰ DPI تبدیل می‌کند و برای هر صفحه یک job با همان `params` اجرا می‌کند. جزئیات شماره‌گذاری و تجمیع در §۶.۳.
 
 ## ۹. قرارداد manifest (`engine.json`)
 
-مسیر: `%APPDATA%\avakit\engines\<id>\engine.json`؛ هسته‌های همراه installer از resources خوانده می‌شوند. نمونه از PLAN (`PLAN.md` §3.1):
+مسیر: `~/.local/share/avakit/engines/<id>/engine.json` (یا `$XDG_DATA_HOME/avakit/engines/<id>/engine.json`). نمونه از PLAN (`PLAN.md` §3.1):
 ```json
 {
   "protocol": 1,
   "id": "tinyasr",
   "version": "0.1.0",
   "kind": "stt",
-  "exec": "engine-tinyasr.exe",
+  "exec": "engine-tinyasr",
   "accepts": [{"type": "audio", "rate": 16000, "channels": 1}],
   "produces": ["text"],
   "streaming": true,
@@ -208,7 +211,7 @@ CREATE TABLE artifacts(
 - `protocol` باید `1` باشد.
 - `id` یکتا و فقط `[a-z0-9-]`.
 - `kind` یکی از `stt`, `tts`, `denoise`, `ocr` (شرح داده‌ای؛ UI بر اساس آن صفحه را می‌سازد).
-- `exec` نام فایل اجرایی داخل همان پوشه هسته است (در ویندوز `.exe`؛ برای تست می‌توان `.cmd`/`.bat`/binary مسیر مستقیم باشد).
+- `exec` نام فایل اجرایی داخل همان پوشه هسته است (مسیر نسبی به پوشه هسته؛ در لینوکس binary یا اسکریپت با اجازه اجرا).
 - `accepts`: فهرست نوع ورودی قابل قبول؛ `type` یکی از `audio`, `text`, `image`, `pdf` (همان `kind`های Artifact). `rate`/`channels` اختیاری برای `audio`.
 - `produces`: فهرست نوع خروجی (`text`, `audio`, `text+boxes`, ...) — برای UI و Router.
 - `models`: هر مدل با `id`، `default`، `files` (هر فایل `name`, `url`, `sha256`, `size`)، `license`, `commercial_use`. فایل‌ها می‌توانند `.gz` باشند که ModelManager باز می‌کند.
@@ -273,7 +276,7 @@ CREATE TABLE artifacts(
   - `clean`: حذف نویز، `partial_ratio` ≥ 80 و overlap > 0.5.
   - `run(path)`: `image::open(path)` → RGB → خاکستری `(p0*19595+p1*38470+p2*7471+0x8000)>>16`؛ دو شاخه detector روی threadهای جدا (`BINA_SEQUENTIAL=1` غیرفعال می‌کند)، امتیاز `sum(len(text)*conf)` برای `conf>=0.8`، خروجی JSON: `{ "text": lines.join("\n"), "lines": [{"box": [x0,y0,x1,y1], "text", "confidence"}], "detector": name }`.
   - CLI: `bina-microscopy [--models DIR] [--out DIR] [--single] [--reader FILE] IMAGE...`؛ `BINA_THREADS=n` (پیش‌فرض 4).
-  - فقط تصاویر PNG/JPEG/WebP/TIFF؛ **PDF را رندر نمی‌کند** — در PLAN رندر PDF با `pdfium-render` و `pdfium.dll` در ۲۰۰ DPI در host انجام می‌شود. فایل‌های `pdfium.dll` از `bblanchon/pdfium-binaries` نسخه `chromium/8230` (بدون V8): `pdfium-win-x64.tgz` = ۴٬۱۶۹٬۱۸۶ بایت، sha256 `87e9e231c61305fb571cd18e2fa19f9d95a2f3604bd2214a82153da9bfaebdfa` (شامل `bin/pdfium.dll`, `lib/pdfium.dll.lib`, `include/`, `licenses/`).
+  - فقط تصاویر PNG/JPEG/WebP/TIFF؛ **PDF را رندر نمی‌کند** — در host پایتون رندر PDF با `pypdfium2` (نسخه 5.16.0، BSD-3-Clause/Apache-2.0؛ PDFium داخل wheel است) در ۲۰۰ DPI انجام می‌شود. `pypdfium2` در این محیط نصب نیست؛ نصب آن در کارت ۹ (`pip install pypdfium2`). نسخه PDFium داخل pypdfium2 عرضه می‌شود و باینری `pdfium-win-x64.tgz` از `bblanchon/pdfium-binaries` برای لینوکس استفاده نمی‌شود (لینکوس معادل: `pdfium-linux-x64.tgz` ۴٬۰۴۵٬۱۶۰ بایت، sha256 `c6574db9540041abed514ec5ab51a764a281b9c36bee764b81397ac39ead63a8`).
 - فایل‌های مدل در همین ریپو با commit pin: `https://huggingface.co/Reza2kn/Bina-0.4-Microscopy-Rust/resolve/126d4cc09035b60b204cdb08fa1e68588fa36b8e/models/...`
   - `reader.onnx` ۳۲٬۵۹۱٬۴۶۳ بایت sha256 `59033bc388a3b02387dc23593b62bc8af0eef0e5076d309ae2ffb53381e3a512`
   - `reader.int8.onnx` ۸٬۹۱۲٬۷۳۲ بایت sha256 `6f63a4f371541961c46afe32a7887ff73d173458187eca2971bfd80a06c308e2`
@@ -282,21 +285,22 @@ CREATE TABLE artifacts(
   - `vocab.json` ۲۰٬۰۰۷ بایت sha256 `d4330d46b65dca6f328fa6191bf02240c819ad83d9216bd9c78c13de895048dc`
   - `vocab_bidi.json` ۳۲٬۸۶۱ بایت sha256 `a19b9213e7f2831a865182b6c18c9b44522882dc5ad9ba29ba4989c92b6ce8bb`
   - نکته: `det_main.onnx` و `det_print.onnx` در این ریپو با نسخه پایتونی `Bina-0.4-Microscopy` تفاوت hash دارند (۲٬۸۵۰٬۰۰۵/۲٬۸۴۹٬۹۸۵ در برابر ۲٬۸۵۸٬۸۶۱)؛ مدل‌های درست برای پیاده‌سازی Rust همان‌های این ریپو هستند. `reader.onnx`, `reader.int8.onnx`, `vocab.json` یکسان‌اند.
-  - فایل‌های نمونه `bin/bina-microscopy-linux-x86_64` (۳۱٬۹۰۸٬۰۱۶ بایت sha256 `96816a25...`) فقط برای مرجع است و روی ویندوز استفاده نمی‌شود.
+  - فایل نمونه `bin/bina-microscopy-linux-x86_64` (۳۱٬۹۰۸٬۰۱۶ بایت sha256 `96816a25...`) باینری آماده لینوکس از همین ریپو است و برای بررسی مرجع مفید است؛ در avakit هسته با engine-sdk ساخته می‌شود.
 
 ## ۱۱. مدیریت مدل‌ها (`ModelManager`)
 
-- مسیر مدل‌ها: `%APPDATA%\avakit\models\<engine-id>\<model-id>\` (یا در manifest `model_dir`).
+- مسیر مدل‌ها: `~/.local/share/avakit/models/<engine-id>/<model-id>/` (یا در manifest `model_dir`).
 - منبع فایل‌ها: URL کامل commit-pinned (مثل `https://raw.githubusercontent.com/amirrezamortazavifard/VoxaLocal/8d642644def2aa88ed47908db3bb71163f25b207/models/en-fa.tzf.gz`) یا `file:` محلی برای import.
-- فرمت‌ها: هر فایل می‌تواند `.gz` باشد؛ ModelManager قبل از ذخیره decompress می‌کند (`flate2::read::GzDecoder`، تشخیص با magic `[0x1f, 0x8b]`). مدل‌های `.tzf` باید magic `TZF1..TZF5` داشته باشند؛ `silero_vad.onnx` با `tinyasr::Vad::from_onnx` اعتبارسنجی شود؛ برای دیگر هسته‌ها اعتبارسنجی از طریق پروتکل (`load` trial) انجام می‌شود.
+- فرمت‌ها: هر فایل می‌تواند `.gz` باشد؛ ModelManager (پایتون) قبل از ذخیره decompress می‌کند (`gzip.open`/ماژول `gzip`، تشخیص با magic `[0x1f, 0x8b]`). مدل‌های `.tzf` باید magic `TZF1..TZF5` داشته باشند (صرفاً خواندن ۴ بایت اول در پایتون)؛ اعتبارسنجی کامل مدل (شامل `silero_vad.onnx`) با ارسال `load` آزمایشی به هسته و انتظار `ready` انجام می‌شود، چون host پایتون نمی‌تواند crate Rust `tinyasr` را فراخوانی کند (قانون ۱).
 - دانلود با resume (Range), بررسی sha256 و size، نمایش license/commercial_use و هشدار غیرتجاری برای Bina.
 - هیچ دانلودی بدون کلیک کاربر انجام نمی‌شود.
 - IPv4 در کد hardcode نمی‌شود (مشکل IPv6 فقط این محیط است).
 
 ## ۱۲. UI
 
+- اپ React در مرورگر (`http://localhost:<port>`) با HTTP REST و WebSocket به FastAPI وصل می‌شود.
 - صفحه‌ها: `/stt`, `/denoise`, `/tts`, `/ocr`, `/pipelines`, `/library`, `/models`, `/settings`.
-- هر صفحه بخش: انتخاب هسته و مدل ← ورودی (میکروفون/فایل یا «دریافت از Library») ← اجرا/لغو و progress ← خروجی ← «ارسال به…».
+- هر صفحه بخش: انتخاب هسته و مدل ← ورودی (میکروفون مرورگر با `getUserMedia` یا فایل یا «دریافت از Library») ← اجرا/لغو و progress ← خروجی ← «ارسال به…».
 - فرم تنظیمات هر هسته از `params` در manifest ساخته می‌شود.
 - همه متن‌ها RTL-aware با `dir="auto"` و فونت Vazirmatn داخل برنامه.
 - صفحه OCR: تصویر با کادر خطوط، متن قابل ویرایش RTL، کلیک روی کادر خط را highlight کند، هشدار ثابت جدول‌ها و نمادهای `+ < >`.
@@ -304,9 +308,24 @@ CREATE TABLE artifacts(
 
 ## ۱۳. محل داده‌های کاربر
 
-`%APPDATA%\avakit\`:
-- `engines\<id>\engine.json` — manifest هسته‌ها
-- `models\<engine-id>\<model-id>\` — فایل‌های مدل
-- `artifacts\` — فایل‌های Artifact
+`~/.local/share/avakit/` (یا `$XDG_DATA_HOME/avakit/`):
+- `engines/<id>/engine.json` — manifest هسته‌ها
+- `models/<engine-id>/<model-id>/` — فایل‌های مدل
+- `artifacts/` — فایل‌های Artifact
 - `avakit.db` — SQLite (artifacts، pipelines، settings، history)
-- `logs\` — لاگ برنامه و stderr هسته‌ها
+- `logs/` — لاگ برنامه و stderr هسته‌ها
+
+## ۱۴. build scriptها و دانلودهای وابسته (لینوکس، تأیید از سورس همان نسخه)
+
+| crate | دانلود زمان build؟ | از کدام URL | دادن فایل محلی |
+|---|---|---|---|
+| `sherpa-onnx-sys 2.0.4` | **بله** (feature پیش‌فرض `static`) | `https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-linux-x64-static-lib.tar.bz2` (۲۵٬۴۱۷٬۷۶۱ بایت؛ sha256 `26b2dcc7d07885bf3d0662c656bd6f8bdd24f83dad024fead68b1571aba052ed`) | `SHERPA_ONNX_ARCHIVE_DIR=/پوشه` (فایل tar.bz2 با همین نام) یا `SHERPA_ONNX_LIB_DIR=/پوشه/lib` (پس از استخراج)؛ یا قرار داشتن فایل tar در `target/sherpa-onnx-prebuilt/` |
+| `ort-sys 2.0.0-rc.15` | **بله** (feature `download-binaries`) | `https://cdn.pyke.io/0/pyke:ort-rs/ms@1.31.0/x86_64-unknown-linux-gnu.tar.lzma2` (۱۰٬۷۴۴٬۴۱۷ بایت؛ sha256 `02aac0d3b4927026292088986d7a377c657c88761b1c068be217a67b35447678`) | `ORT_LIB_PATH=/پوشه` (یا `ORT_LIB_LOCATION`) حاوی `libonnxruntime.a`؛ یا کش از قبل پر در `~/.cache/ort.pyke.io/dfbin/x86_64-unknown-linux-gnu/<sha256>/` (با `ORT_CACHE_DIR` قابل تغییر) |
+| `opusic-sys 0.7.7` (اگر استفاده شود) | خیر — سورس `opus/` (۳۰MB) با `cmake` بیلد می‌شود | — | — |
+| `pdfium-render 0.9.8` | خیر (feature `bindings`/`static` غیرفعال)؛ در نسخه ۱ جای آن `pypdfium2` پایتونی است | — | — |
+| `tinyasr` (vendor VoxaLocal `8d642644`) | خیر (`build.rs` ندارد) | — | — |
+| `pokka-core 1.0.5` (git `bgub/pokka` `13eb32da`) | خیر (`build.rs` ندارد؛ CUDA فقط در runtime با `dlopen("libcuda.so.1")` بارگذاری می‌شود) | — | — |
+| `cpal`/`alsa-sys` | در نسخه ۱ استفاده نمی‌شوند (ضبط میکروفون در مرورگر است) | — | — |
+| `rusqlite` (feature `bundled`) | خیر — SQLite داخل crate با `cc` کامپایل می‌شود (در نسخه ۱ host پایتون از `sqlite3` استفاده می‌کند) | — | — |
+
+محتویات آرشیو `ort` (تأیید از ریپوی `pykeio/ort-artifacts` commit `a756c60595a74b4dc286b89bcdf81a76f43df8fd`: `src/build.ts` خطوط ۴۲۵-۴۳۶ و `src/static-build/CMakeLists.txt` خطوط ۲۰۰-۲۰۳): آرشیو یک tar.lzma2 است که محتوای `artifact/onnxruntime/lib/` را در ریشه (هم‌سطح، بدون پوشه تو‌در‌تو) بسته‌بندی می‌کند؛ فایل اصلی با `install(FILES ... RENAME libonnxruntime.a TYPE LIB)` به `libonnxruntime.a` نام‌گذاری شده است (در ویندوز `onnxruntime.lib`). در `ort-sys/build/static_link/mod.rs` خط ۱۱۶-۱۱۹ اگر `libonnxruntime.a` در پوشه موجود باشد، `libonnxruntime.a` استاتیک لینک می‌شود؛ بنابراین `ORT_LIB_PATH` باید پوشه‌ای شامل `libonnxruntime.a` باشد (اگر آرشیو را باز کنید، فایل در ریشه آن قرار دارد). برای تأیید عملی، دانلود و باز کردن آرشیو در کارت ۳ انجام می‌شود (قبل از دانلود اجازه گرفته می‌شود).

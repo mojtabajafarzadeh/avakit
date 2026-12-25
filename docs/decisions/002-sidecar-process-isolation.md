@@ -16,4 +16,4 @@
 - گزینه ۴: پیچیدگی پورت و امنیت بیشتر از نیاز این اپ آفلاین است؛ چرخه عمر و نصب سخت‌تر است.
 
 ## تصمیم
-گزینه ۱. Host هیچ کتابخانه inference را link نمی‌کند (قانون ۱ AGENTS.md). Supervisor وظیفه spawn، hello، timeout، restart خودکار یک‌بار، kill و Job Object برای جلوگیری از پروسه یتیم را دارد. هسته بیکار پس از ۵ دقیقه unload می‌شود.
+گزینه ۱. Host پایتون (FastAPI + WebSocket + SQLite) هیچ کتابخانه inference را link یا import نمی‌کند (قانون ۱ AGENTS.md). Supervisor وظیفه spawn (با `start_new_session=True`)، hello، timeout، restart خودکار یک‌بار، kill با `os.killpg` روی process group برای جلوگیری از پروسه یتیم، و unload هسته بیکار پس از ۵ دقیقه را دارد.

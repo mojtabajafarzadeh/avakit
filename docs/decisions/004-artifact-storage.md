@@ -24,7 +24,7 @@ CREATE TABLE artifacts(
   parent_id TEXT REFERENCES artifacts(id), engine_id TEXT, created_at INTEGER NOT NULL);
 ```
 - `kind` دقیقاً یکی از چهار مقدار `audio`, `text`, `image`, `pdf` است (نوع جدید لازم نیست؛ مطابق تصمیم کاربر).
-- فایل‌های باینری در `%APPDATA%\avakit\artifacts\<id>.<ext>` ذخیره می‌شوند؛ `path` اشاره‌گر نسبی/مطلق آن است.
+- فایل‌های باینری در `~/.local/share/avakit/artifacts/<id>.<ext>` (یا `$XDG_DATA_HOME/avakit/artifacts/...`) ذخیره می‌شوند؛ `path` اشاره‌گر نسبی/مطلق آن است.
 - `meta_json` حداقل شامل `mime`, `duration_ms`, `sample_rate`, `channels`, `language`, `engine_id`, `model_id`, `params`, و در صورت وجود `segments` یا `lines`.
 - هر خروجی job یک Artifact می‌سازد؛ «ارسال به…» یک job جدید با Artifact منبع می‌سازد که Artifact خروجی آن `parent_id` = id منبع دارد.
 - Pipeline هر گام را به صورت Artifact ثبت می‌کند؛ خطا در گام بعدی Artifactهای قبلی را حذف نمی‌کند.
