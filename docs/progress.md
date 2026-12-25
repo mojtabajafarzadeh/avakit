@@ -188,7 +188,23 @@ $ python3 -m pytest -q
 79 passed, 7 skipped in 27.62s
 exit=0
 ```
-- `npm run lint && npm run build`: اجرا نشد چون `apps/web/package.json` وجود ندارد (Card 3) و بسته‌های npm در کش نیستند.
+- `npm run lint && npm run build`: در Card 3 (commit `cdee616`) با اسکلت `apps/web` و node_modules موجود محلی اجرا شد؛ exit=0 (بدون دانلود npm؛ `package-lock.json` هنوز ساخته نشده).
+- بازاجرای pytest در پایان Card 2 (شامل تست‌های Card 3 تا 6):
+```
+$ apps/server/.venv/bin/python -m pytest -q
+86 passed in 79.35s
+exit=0
+```
+- اجرای اسکریپت‌های spike (هر اندازه‌گیری ۳ پروسه جدا، هر پروسه یک load و یک پردازش، release):
+```
+$ /usr/bin/time -v apps/server/.venv/bin/python spikes/denoise/run.py --input ~/avakit-data/test-inputs/noisy-10s.wav --model-dir ~/avakit-data/models/dpdfnet --out ~/avakit-data/test-inputs/denoised-spike.run1.wav --threads 4
+{"engine": "dpdfnet", "status": "done", "error_code": null, "input_samples": 160000, "output_samples": 160000, "input_rate": 16000, "output_rate": 16000, "duration_s": 10.0, "load_ms": 129.37, "proc_ms": 833.92, "rtf": 0.0834, "rms_in_db": -27.45, "rms_out_db": -29.41, "out": "/home/amiram/avakit-data/test-inputs/denoised-spike.run1.wav"}
+$ /usr/bin/time -v apps/server/.venv/bin/python spikes/ocr/run.py --input ~/avakit-data/test-inputs/ocr-test.png --model-dir ~/avakit-data/models/bina/microscopy --out-dir ~/avakit-out/ocr-png --threads 4
+{"engine": "bina", "input": "/home/amiram/avakit-data/test-inputs/ocr-test.png", "input_kind": "image", "pages": 1, "statuses": ["done"], "error_codes": [null], "line_counts": [3], "load_ms": 235.1, "proc_ms": 211.76, "out_txt": "/home/amiram/avakit-out/ocr-png/ocr-test.txt", "out_json": "/home/amiram/avakit-out/ocr-png/ocr-test.json", "text_preview": "این یک متن آزمایشی فارسی است.\nسال ۱۴۰۴ و عدد ۳۰ را بخوانید.\nنرم‌افزار آواز کیت آماده است."}
+$ /usr/bin/time -v apps/server/.venv/bin/python spikes/ocr/run.py --input ~/avakit-data/test-inputs/ocr-test-2page.pdf --model-dir ~/avakit-data/models/bina/microscopy --out-dir ~/avakit-out/ocr-pdf --threads 4
+{"engine": "bina", "input": "/home/amiram/avakit-data/test-inputs/ocr-test-2page.pdf", "input_kind": "pdf", "pages": 2, "statuses": ["done", "done"], "error_codes": [null, null], "line_counts": [3, 3], "load_ms": 217.85, "proc_ms": 939.15, "out_txt": "/home/amiram/avakit-out/ocr-pdf/ocr-test-2page.txt", "out_json": "/home/amiram/avakit-out/ocr-pdf/ocr-test-2page.json", "text_preview": "صفحه اول سند آزمایشی\nکتاب انسان خردمند در سال ۱۳۹۳ منتشر شد.\nاین صفحه با نرم‌افزار آواز کیت خوانده می‌شود.\n\nصفحه دوم سند آزمایشی\nتبدیل گفتار به متن و تصویر به متن آفلاین است.\nشماره تماس: ۱۲۳۴۵۶۷۸۹"}
+```
+میانه ۳ پروسه: Denoise load 108.44 ms، proc 800.31 ms، RTF 0.0800، RSS 56,232 KB؛ OCR PNG load 245.46 ms، proc 211.76 ms، RSS 216,148 KB؛ OCR PDF load 250.46 ms، proc 935.37 ms، RSS 462,836 KB. جزئیات کامل در `docs/spikes.md`.
 
 ### نتایج واقعی موتورها
 - **Denoise (`engine-dpdfnet`) روی `noisy-10s.wav`**: status done، exit 0، ورودی 160,000 نمونه → خروجی 160,000 نمونه با نرخ 16000Hz؛ SNR نسبت به صوت تمیز از 4.75 dB به 9.48 dB رسید (همبستگی 0.9765)؛ load_s 0.106، proc_s 0.536.

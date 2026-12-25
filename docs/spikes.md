@@ -362,6 +362,64 @@ Ran via `Supervisor.load(desc, "baseline", ~/avakit-data/models/dpdfnet, {"threa
 - Error tests passed: corrupt image → `invalid_input`; unsupported extension (`.bmp`) → `invalid_input`; missing file → `invalid_input`; audio input → `invalid_input`; missing models → `model_not_found`.
 - Host validation: `POST /api/jobs` with audio to bina → job error `invalid_input`; text to dpdfnet → job error `invalid_input`.
 
+### Spike runners and 3-process measurements (release build)
+
+`spikes/denoise/run.py` and `spikes/ocr/run.py` run the release engine sidecars through the Python
+Supervisor (one load + one job per process, 3 separate processes each, `/usr/bin/time -v` for peak
+RSS). Load time and processing time are measured separately; RTF = processing time / audio duration.
+
+```bash
+export SHERPA_ONNX_ARCHIVE_DIR=/home/amiram/avakit-data/build/sherpa-onnx
+export ORT_LIB_PATH=/home/amiram/avakit-data/build/ort/lib
+/usr/bin/time -v apps/server/.venv/bin/python spikes/denoise/run.py \
+  --input ~/avakit-data/test-inputs/noisy-10s.wav \
+  --model-dir ~/avakit-data/models/dpdfnet --out ~/avakit-data/test-inputs/denoised-spike.run1.wav \
+  --threads 4
+/usr/bin/time -v apps/server/.venv/bin/python spikes/ocr/run.py \
+  --input ~/avakit-data/test-inputs/ocr-test.png \
+  --model-dir ~/avakit-data/models/bina/microscopy --out-dir ~/avakit-out/ocr-png --threads 4
+/usr/bin/time -v apps/server/.venv/bin/python spikes/ocr/run.py \
+  --input ~/avakit-data/test-inputs/ocr-test-2page.pdf \
+  --model-dir ~/avakit-data/models/bina/microscopy --out-dir ~/avakit-out/ocr-pdf --threads 4
+```
+
+Raw outputs (run 1..3):
+```
+denoise (10 s, 160000 samples in -> 160000 samples out, 16000 Hz):
+  run1: load_ms=129.37 proc_ms=833.92 rtf=0.0834 rss_kb=56288 exit=0
+  run2: load_ms=108.44 proc_ms=800.31 rtf=0.0800 rss_kb=56232 exit=0
+  run3: load_ms=99.87 proc_ms=672.11 rtf=0.0672 rss_kb=56160 exit=0
+  rms_in_db=-27.45 rms_out_db=-29.41 (all runs)
+ocr PNG (ocr-test.png, 1000x320, 3 lines):
+  run1: load_ms=235.10 proc_ms=211.76 rss_kb=216148 exit=0
+  run2: load_ms=357.68 proc_ms=183.71 rss_kb=216116 exit=0
+  run3: load_ms=245.46 proc_ms=212.66 rss_kb=216532 exit=0
+  statuses=[done], line_counts=[3]
+ocr 2-page PDF (pypdfium2 200 DPI + Bina per page, 3+3 lines):
+  run1: load_ms=217.85 proc_ms=939.15 rss_kb=462836 exit=0
+  run2: load_ms=254.71 proc_ms=916.06 rss_kb=462228 exit=0
+  run3: load_ms=250.46 proc_ms=935.37 rss_kb=463072 exit=0
+  statuses=[done,done], line_counts=[3,3]
+```
+
+Median of 3 processes:
+| Task | load_ms median | proc_ms median | RTF median | peak RSS median |
+|---|---:|---:|---:|---:|
+| Denoise 10 s WAV (dpdfnet baseline, 4 threads) | 108.44 | 800.31 | 0.0800 | 56,232 KB (~55 MB) |
+| OCR PNG (bina microscopy, reader.onnx, 4 threads) | 245.46 | 211.76 | — | 216,148 KB (~211 MB) |
+| OCR 2-page PDF (200 DPI render + 2 engine jobs) | 250.46 | 935.37 | — | 462,836 KB (~452 MB) |
+
+OCR output text (`~/avakit-out/ocr-pdf/ocr-test-2page.txt`):
+```
+صفحه اول سند آزمایشی
+کتاب انسان خردمند در سال ۱۳۹۳ منتشر شد.
+این صفحه با نرم‌افزار آواز کیت خوانده می‌شود.
+
+صفحه دوم سند آزمایشی
+تبدیل گفتار به متن و تصویر به متن آفلاین است.
+شماره تماس: ۱۲۳۴۵۶۷۸۹
+```
+
 ### Verification commands and actual outputs
 
 Root-level `cargo`/`pytest`/`npm`:
