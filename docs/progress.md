@@ -133,3 +133,82 @@ exit=0
 - مدل‌های Rust باینا (`det_main.onnx`/`det_print.onnx` با هش‌های رسمی) روی دیسک نیستند (نسخه پایتونی آن‌ها در `~/AI/Bina-0.4-Microscopy/` موجود است و هش متفاوتی دارد).
 - DPDFNet baseline sherpa در `/tmp/newdl/dpdfnet_baseline_sherpa.onnx` موجود است (8,791,035 B، sha256 `debaf0e8893479fca91b8b4c1eae8db195aa8980ccc9012f5809fde2b738151a`).
 فهرست کامل و نیازمند تأیید در `docs/audit.md` بخش «وابستگی‌های ناقص» آمده است.
+
+---
+
+## Card 2: Spike Denoise و OCR روی Linux/WSL
+
+تاریخ: 2026-12-25. وضعیت: Completed برای بخش بدون دانلود و تست‌های موتور/ورودی؛ اجرای کامل با pypdfium2 در venv پروژه انجام شد.
+
+### هدف
+تکمیل `spikes/denoise` و `spikes/ocr` طبق PLAN، و پیاده‌سازی واقعی موتورهای Denoise (DPDFNet با sherpa-onnx) و OCR (Bina Rust) همراه AudioIO (ffmpeg + pypdfium2) در host.
+
+### فایل‌های ایجادشده
+- `engines/dpdfnet/{Cargo.toml,engine.json,src/main.rs}` — موتور Denoise با `sherpa-onnx = "=2.0.4"`، `OfflineSpeechDenoiser`، DPDFNet config، `threads` → `num_threads`، `attenuation_limit_db`.
+- `engines/bina/{Cargo.toml,engine.json,src/main.rs}` — موتور OCR بر پایه `Reza2kn/Bina-0.4-Microscopy-Rust` (`126d4cc0…`، CC BY-NC 4.0) روی `ort = "=2.0.0-rc.15"`؛ فقط CLI `main` و موتور `tract` حذف شد و `Engine` trait اضافه شد؛ اصلاحات lint بدون تغییر رفتار اعمال شد.
+- `apps/server/avakit/infrastructure/audio_io.py` — `decode_audio_to_f32` (ffmpeg)، `pdf_page_count`، `render_pdf_pages` (pypdfium2، 200 DPI، نام `<artifact-id>-p001.png`، سقف ۲۰۰ صفحه و ۴۰ مگاپیکسل در صفحه).
+- `apps/server/avakit/application/job_runner.py` — انتقال `AppState`/`run_job_task`/`start_job`/`cancel_job` به لایه application به همراه آماده‌سازی ورودی‌ها (decode صوت با ffmpeg، بسط PDF به صفحات تصویری و تجمیع نتیجه با `\n\n` و `page` در خطوط). `presentation/state.py` صرفاً re-export است.
+- `apps/server/tests/test_infrastructure/test_audio_io.py` (۱۸ تست)، `apps/server/tests/test_infrastructure/test_engines_card2.py` (۱۱ تست واقعی با مدل‌ها)، `apps/server/tests/test_presentation/test_api_card2.py` (۴ تست end-to-end از FastAPI).
+
+### فایل‌های تغییرکرده
+- `Cargo.toml` (اعضای workspace: `engines/dpdfnet`، `engines/bina`)، `Cargo.lock` (۲۰۷ ورودی جدید از جمله sherpa-onnx 2.0.4 و ort 2.0.0-rc.15).
+- `apps/server/avakit/domain/job.py` (`to_dict` حالا `result`، `audio_rate`، `audio_samples` را هم برمی‌گرداند).
+- `apps/server/avakit/infrastructure/supervisor.py` (`exec_path.resolve()`).
+- `crates/engine-protocol/src/manifest.rs` و `apps/server/avakit/domain/engine.py` (نام فایل مدل می‌تواند مسیر نسبی امن مثل `voices/voices.json` یا `assets/*.gz` باشد؛ `..`، مسیر مطلق، `\` و `:` رد می‌شوند).
+- `.gitignore` (باینری‌های کپی‌شده `engines/*/engine-*`).
+- `docs/spikes.md` (بخش Card 2).
+
+### وابستگی‌ها (فقط موارد مجاز؛ همه خارج از ریپو در `~/avakit-data/`)
+- sherpa-onnx v2.0.4 Linux x64 static archive: 25,417,761 B، sha256 `26b2dcc7d07885bf3d0662c656bd6f8bdd24f83dad024fead68b1571aba052ed` — مطابق audit ✔
+- ONNX Runtime archive (ort-sys 2.0.0-rc.15): 10,744,417 B، sha256 `02aac0d3b4927026292088986d7a377c657c88761b1c068be217a67b35447678` — مطابق audit ✔ (آرشیو خام LZMA2 است و با Python lzma باز شد؛ خروجی `libonnxruntime.a` 111,701,892 B، sha256 `184360cecb39400bc59f98269ed179f4925bf75dd11be084604f4070edbf1493`)
+- Bina `det_main.onnx`: 2,850,005 B، `7e7c165543674861b21d38fe69705ad4ca651cdc068cf28ca1fbf8a93cade48b` ✔
+- Bina `det_print.onnx`: 2,849,985 B، `1dc6aea3a33db941c0cb991d9820dc81cdbd3e8807aa9ef5a4b9b60d207bd8ff` ✔
+- فایل‌های موجود (بدون دانلود مجدد): `reader.onnx` 32,591,463 B `59033bc3…` ✔، `vocab.json` 20,007 B `d4330d46…` ✔، `vocab_bidi.json` 32,861 B `a19b9213…` ✔، `dpdfnet_baseline.onnx` 8,791,035 B `debaf0e8…` ✔
+- crateهای `sherpa-onnx`/`sherpa-onnx-sys` 2.0.4، `ort`/`ort-sys` 2.0.0-rc.15 و وابستگی‌های transitive از mirror پیکربندی‌شده Cargo (Cargo.lock قفل شده؛ `cargo update` اجرا نشد).
+- `pypdfium2==5.16.0` فقط در `apps/server/.venv` (python3 -m venv --system-site-packages + pip install --no-deps)؛ در محیط global چیزی نصب نشد.
+- هیچ دانلود جدیدی برای DPDFNet انجام نشد؛ Torch/onnx/onnxscript/fast-dpdfnet نصب نشدند (تأخیر به Card 12).
+
+### دستورات اجراشده و خروجی واقعی
+محیط build برای موتورها (بدون دانلود تکراری؛ `target/sherpa-onnx-prebuilt/` کش می‌شود و `~/.cache/ort.pyke.io` ساخته نمی‌شود):
+```
+$ export SHERPA_ONNX_ARCHIVE_DIR=/home/amiram/avakit-data/build/sherpa-onnx
+$ export ORT_LIB_PATH=/home/amiram/avakit-data/build/ort/lib
+$ cargo fmt --check
+exit=0
+$ cargo clippy --workspace --offline --all-targets -- -D warnings
+Finished `dev` profile [optimized] target(s) in 0.31s
+exit=0
+$ cargo test --workspace --offline
+(engine-protocol 7+7+4+4، engine-sdk 5 unit + 13 integration، fa-text 42، tinyasr 14 + 1 doc؛ 0 failed)
+exit=0
+$ apps/server/.venv/bin/python -m pytest -q
+86 passed in 29.09s
+exit=0
+$ python3 -m pytest -q
+79 passed, 7 skipped in 27.62s
+exit=0
+```
+- `npm run lint && npm run build`: اجرا نشد چون `apps/web/package.json` وجود ندارد (Card 3) و بسته‌های npm در کش نیستند.
+
+### نتایج واقعی موتورها
+- **Denoise (`engine-dpdfnet`) روی `noisy-10s.wav`**: status done، exit 0، ورودی 160,000 نمونه → خروجی 160,000 نمونه با نرخ 16000Hz؛ SNR نسبت به صوت تمیز از 4.75 dB به 9.48 dB رسید (همبستگی 0.9765)؛ load_s 0.106، proc_s 0.536.
+- **OCR (`engine-bina`)**:
+  - `demo.png` (نمونه خود Bina): 4 خط دقیق، 0.326 s.
+  - `ocr-test.png` (ساخته‌شده با فونت Vazirmatn): 3 خط دقیق شامل «۱۴۰۴» و «۳۰»، 0.178 s.
+  - PDF دوصفحه‌ای `ocr-test-2page.pdf`: رندر صفحات با `pypdfium2 5.16.0` در 200 DPI (1654×2339) و OCR صفحه‌به‌صفحه: هر صفحه 3 خط دقیق (متن و شماره تماس «۱۲۳۴۵۶۷۸۹»).
+  - تست end-to-end FastAPI (`POST /api/jobs` با `engine_id=bina` و فایل PDF): `meta.page_count=2`، ۶ خط با شماره صفحه ۱ و ۲، متن کامل ادغام‌شده.
+- **تست‌های خطا/ورودی نامعتبر**: صوت 24kHz به dpdfnet → `invalid_input`؛ صوت خالی → `invalid_input`؛ متن به dpdfnet → `invalid_input`؛ مدل ناموجود → `model_not_found`؛ تصویر خراب/ناشناخته/نبودن فایل/صوت به bina → `invalid_input`؛ مدل ناموجود → `model_not_found`؛ فایل HTML/پسوند نامعتبر در host → `invalid_input`؛ PDF خراب → `invalid_input`؛ سقف صفحات و طول صوت → `resource_exhausted`.
+
+### ایرادهای پیدا شده و رفع‌شده
+1. `run_job_task` وقتی قبل از صفحه اول PDF یا قبل از اجرای engine رویداد cancel می‌رسید، job را بدون کد خطا error می‌کرد → اصلاح شد تا صفحه اول به engine برسد و cancel با `cancelled` بسته شود.
+2. `engines/bina/src/main.rs` با 10 خطای clippy و فرمت‌بندی ناهماهنگ → اصلاحات بدون تغییر رفتار + `cargo fmt`.
+3. Supervisor با مسیر نسبی engine شکست می‌خورد (`cwd=engine_dir`) → `resolve()`.
+4. اعتبارسنج manifest نام فایل‌های داخل زیرپوشه‌های bundle (pokka `voices/…`, `assets/…`) را رد می‌کرد → اصلاح در Python و Rust.
+
+### ایرادهای باقی‌مانده
+- «تأیید شنیداری» خروجی TTS/Denoise توسط مالک: من نمی‌توانم آن را تأیید کنم؛ مسیر فایل‌ها: `~/avakit-out/tts-*.wav` و `~/avakit-data/test-inputs/denoised-10s.wav` (از ویندوز: `\\wsl.localhost\Ubuntu-24.04\home\amiram\...`).
+- `npm run lint && npm run build` (نیاز به Card 3 و دانلود بسته‌های npm).
+- بهینه‌سازی t1 با fast-dpdfnet (Card 12، نیاز به torch/onnx/onnxscript).
+
+### Commit
+Commit جداگانه برای Card 2 (این بخش پس از commit ثبت می‌شود).

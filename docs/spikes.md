@@ -274,3 +274,110 @@ The three WAVs were re-transcribed with both STT models (`ffmpeg -i <wav> -ac 1 
 - pokka mini synthesizes Persian sentences: yes, 3 WAVs produced (quality needs user confirmation by listening).
 - RTF and RAM recorded: yes (medians above, /usr/bin/time -v maximum resident set size).
 - User confirms Persian TTS quality: pending (listening).
+
+## Card 2: Denoise (DPDFNet via sherpa-onnx) and OCR (Bina 0.4 Microscopy Rust)
+
+Date: 2026-12-25. Platform: Ubuntu 24.04.4 LTS on WSL2 (x86_64), 16 logical CPUs, 23 GiB RAM.
+Rust 1.99.1, Python 3.12.3 (project venv `apps/server/.venv` with `pypdfium2 5.16.0`), ffmpeg 6.1.1.
+
+### Downloads / local files (all outside the repo, under `~/avakit-data/`)
+
+| Item | Path | Bytes | SHA-256 |
+|---|---|---:|---|
+| sherpa-onnx v2.0.4 Linux x64 static archive | `~/avakit-data/build/sherpa-onnx/sherpa-onnx-v2.0.4-linux-x64-static-lib.tar.bz2` | 25,417,761 | `26b2dcc7d07885bf3d0662c656bd6f8bdd24f83dad024fead68b1571aba052ed` |
+| ONNX Runtime archive (ort-sys 2.0.0-rc.15) | `~/avakit-data/build/ort/x86_64-unknown-linux-gnu.tar.lzma2` | 10,744,417 | `02aac0d3b4927026292088986d7a377c657c88761b1c068be217a67b35447678` |
+| `libonnxruntime.a` (extracted, raw LZMA2 tar) | `~/avakit-data/build/ort/lib/libonnxruntime.a` | 111,701,892 | `184360cecb39400bc59f98269ed179f4925bf75dd11be084604f4070edbf1493` |
+| DPDFNet baseline model | `~/avakit-data/models/dpdfnet/dpdfnet_baseline.onnx` | 8,791,035 | `debaf0e8893479fca91b8b4c1eae8db195aa8980ccc9012f5809fde2b738151a` |
+| Bina `reader.onnx` | `~/avakit-data/models/bina/microscopy/reader.onnx` | 32,591,463 | `59033bc388a3b02387dc23593b62bc8af0eef0e5076d309ae2ffb53381e3a512` |
+| Bina `det_main.onnx` | `~/avakit-data/models/bina/microscopy/det_main.onnx` | 2,850,005 | `7e7c165543674861b21d38fe69705ad4ca651cdc068cf28ca1fbf8a93cade48b` |
+| Bina `det_print.onnx` | `~/avakit-data/models/bina/microscopy/det_print.onnx` | 2,849,985 | `1dc6aea3a33db941c0cb991d9820dc81cdbd3e8807aa9ef5a4b9b60d207bd8ff` |
+| Bina `vocab.json` | `~/avakit-data/models/bina/microscopy/vocab.json` | 20,007 | `d4330d46b65dca6f328fa6191bf02240c819ad83d9216bd9c78c13de895048dc` |
+| Bina `vocab_bidi.json` | `~/avakit-data/models/bina/microscopy/vocab_bidi.json` | 32,861 | `a19b9213e7f2831a865182b6c18c9b44522882dc5ad9ba29ba4989c92b6ce8bb` |
+
+Notes:
+- The ORT archive is a **raw LZMA2 stream** (not xz), produced by `lzma_rust2::Lzma2Reader` (ort-artifacts `build.ts`), containing a single tar entry `libonnxruntime.a`. `xz`/`tar --lzma` cannot read it directly; it was decompressed with Python `lzma.LZMADecompressor(format=FORMAT_RAW, filters=[{"id": FILTER_LZMA2, "dict_size": 1<<26}])` then `tar`.
+- `sherpa-onnx 2.0.4` and `sherpa-onnx-sys 2.0.4` crates (checksums `94bbe65b8f630a618f47a4dd3a38719059723ea11a7500cb92348f76dc491b85` and `1ee2ef90bb91b86238e1a5537c3bd054819019e4e6bb9bd0a8bb15f597348cd9`) and `ort`/`ort-sys 2.0.0-rc.15` + transitive crates were fetched from the configured crates.io mirror during the first build (authorized). Total packages in `Cargo.lock` after Card 2: 207 new entries.
+- `pypdfium2 5.16.0` was installed only in `apps/server/.venv` (`python3 -m venv --system-site-packages apps/server/.venv && apps/server/.venv/bin/python -m pip install --no-deps pypdfium2==5.16.0`); nothing was installed globally.
+- The verified `reader.onnx` (FP32) is used; `reader.int8.onnx` is not downloaded/copied.
+
+### Build environment variables (no duplicate downloads)
+
+```bash
+export SHERPA_ONNX_ARCHIVE_DIR=/home/amiram/avakit-data/build/sherpa-onnx
+export ORT_LIB_PATH=/home/amiram/avakit-data/build/ort/lib
+cargo build --release -p engine-dpdfnet -p engine-bina
+```
+
+- `sherpa-onnx-sys 2.0.4` `build.rs` (`resolve_lib_dir` / `download_prebuilt_libs`): if `target/sherpa-onnx-prebuilt/<stem>/lib` exists it is reused; otherwise if `SHERPA_ONNX_ARCHIVE_DIR` is set it copies `<dir>/sherpa-onnx-v2.0.4-linux-x64-static-lib.tar.bz2` and **does not download**. `SHERPA_ONNX_LIB_DIR` can point directly at the extracted `lib/` directory. Verified: after the first build the archive is cached in `target/sherpa-onnx-prebuilt/` and an `--offline` rebuild succeeds.
+- `ort-sys 2.0.0-rc.15` `build.rs`: `vars::SYSTEM_LIB_PATH = ["ORT_LIB_PATH", "ORT_LIB_LOCATION"]` is checked **before** the download path (`main.rs:47`). With `ORT_LIB_PATH` containing `libonnxruntime.a`, `static_link::static_link(&lib_dir)` links it statically and the build script returns; nothing is fetched from `cdn.pyke.io` and `~/.cache/ort.pyke.io` is not created (verified: directory does not exist).
+
+### Engines created
+
+| Engine | Path | Crate / API | Manifest |
+|---|---|---|---|
+| Denoise | `engines/dpdfnet/` | `sherpa-onnx = "=2.0.4"`, `OfflineSpeechDenoiser::create` + `run`, `OfflineSpeechDenoiserDpdfNetModelConfig { model, attenuation_limit_db }`, `num_threads = params.threads` (default 4), `provider = "cpu"`. Output = denoised audio (`audio_out` f32 LE, 16000 Hz) + `result` meta. | `engines/dpdfnet/engine.json`: `id=dpdfnet`, `kind=denoise`, `accepts=[{"type":"audio","rate":16000,"channels":1}]`, model `baseline` |
+| OCR | `engines/bina/` | `ort = "=2.0.0-rc.15"` (features `std`, `download-binaries`, `tls-rustls`, `copy-dylibs`, `api-23`); pipeline ported from `Reza2kn/Bina-0.4-Microscopy-Rust` `src/main.rs` (CC BY-NC 4.0) with only the CLI `main` and tract engine removed, and the `Engine` trait impl added. Output = `result` `{text, lines:[{box,text,confidence,detector}], meta}`. | `engines/bina/engine.json`: `id=bina`, `kind=ocr`, `accepts=[{"type":"image"}]`, `produces=["text+boxes"]`, models `reader.onnx`, `det_main.onnx`, `det_print.onnx`, `vocab.json`, `vocab_bidi.json`, `commercial_use: false` |
+
+Notable fixes made while integrating Bina:
+- `engines/bina/src/main.rs` originally compared against upstream `main.rs`; only non-behavioral clippy fixes (`map_or`→`is_none_or`, `div_ceil`, collapsed `if`, type aliases, unused import/const removed) and removal of the `tract` engine/cfg branches.
+- `apps/server/avakit/infrastructure/supervisor.py`: `exec_path.resolve()` (relative engine dirs work with `cwd=engine_dir`).
+- `crates/engine-protocol/src/manifest.rs` and `apps/server/avakit/domain/engine.py`: model file names may be safe relative subpaths (e.g. `voices/voices.json`, `assets/en_gb.json.gz`), still rejecting absolute paths, `..`, `.`, backslash and `:`.
+
+### Test inputs (generated locally, outside repo, `~/avakit-data/test-inputs/`)
+
+- `clean-10s.wav`: first 10 s of `/home/amiram/avakit-test/stt-fa.wav` resampled to 16 kHz mono (ffmpeg).
+- `noise-10s.wav`: pink noise, 10 s, 16 kHz, amplitude 0.5, seed 42 (`ffmpeg -f lavfi -i anoisesrc=color=pink:duration=10:sample_rate=16000:amplitude=0.5:seed=42`).
+- `noisy-10s.wav`: `amix` of clean (weight 1) and noise (weight 0.35), 16 kHz mono.
+- `ocr-test.png` (1000x320): 3 lines of Persian text rendered with Vazirmatn Regular (Pillow with Raqm, RTL): «این یک متن آزمایشی فارسی است.» / «سال ۱۴۰۴ و عدد ۳۰ را بخوانید.» / «نرم‌افزار آواز کیت آماده است.»
+- `ocr-test-2page.pdf`: 2 pages with Persian text rendered via Pillow; pages rendered to PNG at 200 DPI with `pypdfium2 5.16.0` → `ocr-test-2page-p001.png`, `ocr-test-2page-p002.png` (1654x2339 each).
+
+### Denoise results
+
+Command used for the direct engine test (same as `test_dpdfnet_denoises_noisy_audio`):
+```bash
+SHERPA_ONNX_ARCHIVE_DIR=~/avakit-data/build/sherpa-onnx ORT_LIB_PATH=~/avakit-data/build/ort/lib \
+  apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_infrastructure/test_engines_card2.py
+```
+Ran via `Supervisor.load(desc, "baseline", ~/avakit-data/models/dpdfnet, {"threads": 4})` and `run_job(...)` with `noisy-10s-16k.raw` (160,000 samples, 10 s):
+- status `done`, exit code 0, `audio_out` rate 16000, output samples 160,000 (same length as input 10 s)
+- `result.meta = {sample_rate: 16000, input_samples: 160000, output_samples: 160000, input_rate: 16000}`
+- SNR vs clean reference: **noisy 4.75 dB → denoised 9.48 dB** (+4.73 dB); correlation denoised vs clean 0.9765; RMS clean -26.55 dB, noisy -27.45 dB, denoised -29.41 dB.
+- load_s 0.106, proc_s 0.536 (10 s audio processed in 0.536 s → RTF 0.0536 on this run).
+- Error tests passed: non-16k input → `invalid_input`; empty audio → `invalid_input`; text input → `invalid_input`; missing model dir → `model_not_found`.
+- STT on clean/noisy/denoised: both STT models heard the same Persian sentence (numbers ۲۰۱۴ intact). Full write-up in `docs/progress.md`.
+
+### OCR results
+
+`engine-bina` via `Supervisor.load(desc, "microscopy", ~/avakit-data/models/bina/microscopy, {"threads": 4, "reader": "reader.onnx"})`:
+- `demo.png` (Bina example, 1240x620): 4 lines, detector `det_main.onnx`, 0.326 s:
+  ```
+  نمونه آزمایشی بینا ۰٫۴ ریزه
+  این صفحه برای آزمودن نصب ساخته شده است.
+  تاریخ: ۱۴۰۵/۰۸/۱۶ شماره: ۲۷۴
+  خواندن متن فارسی چاپی، عددها و نشانه‌ها.
+  ```
+- `ocr-test.png`: 3 lines, 0.178 s: exact 3 lines including digits ۱۴۰۴ and ۳۰.
+- `ocr-test-2page-p001.png` (rendered at 200 DPI by pypdfium2 from the PDF): 3 lines, 0.427 s; `p002.png`: 3 lines, 0.394 s.
+- Full host flow (FastAPI `POST /api/jobs` with `engine_id=bina` and the PDF as input) in `test_ocr_2page_pdf_end_to_end`: host renders pages with `pypdfium2` (`avakit/infrastructure/audio_io.py::render_pdf_pages`, 200 DPI, names `<artifact-id>-p001.png`, ...), sends one engine job per page, aggregates `text` with `\n\n` and `lines` with a `page` field. Result `meta.page_count == 2`, 6 lines (3 per page). PASSED.
+- Error tests passed: corrupt image → `invalid_input`; unsupported extension (`.bmp`) → `invalid_input`; missing file → `invalid_input`; audio input → `invalid_input`; missing models → `model_not_found`.
+- Host validation: `POST /api/jobs` with audio to bina → job error `invalid_input`; text to dpdfnet → job error `invalid_input`.
+
+### Verification commands and actual outputs
+
+Root-level `cargo`/`pytest`/`npm`:
+```
+$ cargo fmt --check
+exit=0
+$ cargo clippy --workspace --offline --all-targets -- -D warnings
+Finished `dev` profile [optimized] target(s) in 0.31s
+exit=0
+$ cargo test --workspace --offline
+(engine-protocol 22 tests, engine-sdk 5 unit + 13 integration, fa-text 42, tinyasr 14 + 1 doc; all ok)
+exit=0
+$ ORT_LIB_PATH=~/avakit-data/build/ort/lib SHERPA_ONNX_ARCHIVE_DIR=~/avakit-data/build/sherpa-onnx \
+    apps/server/.venv/bin/python -m pytest -q
+86 passed in 45.09s
+exit=0
+```
+- `python3 -m pytest` (system Python, without pypdfium2): `79 passed, 7 skipped` — the 7 skipped tests are the pypdfium2-dependent AudioIO/Card2 tests; with the project venv (`apps/server/.venv/bin/python -m pytest -q`): `86 passed`.
+- `npm run lint && npm run build` is not possible yet: `apps/web/package.json` does not exist (Card 3 / frontend not started) and npm packages are not cached (download needed).

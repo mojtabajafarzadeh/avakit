@@ -7,6 +7,8 @@ members = [
     "engines/echo",
     "engines/tinyasr",
     "engines/pokka",
+    "engines/dpdfnet",
+    "engines/bina",
 ]
 exclude = [
     "spikes/stt",

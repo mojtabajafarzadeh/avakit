@@ -52,6 +52,9 @@ class Job:
             "finished_at": self.finished_at,
             "text": self.result.get("text") if self.result else self.text,
             "partial": {"committed": self.partial_committed, "provisional": self.partial_provisional},
+            "result": self.result,
+            "audio_rate": self.audio_rate,
+            "audio_samples": len(self.audio_out),
             "error_code": self.error_code,
             "error_message": self.error_message,
         }
