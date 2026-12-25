@@ -51,7 +51,11 @@ class EngineProcess:
     legacy: bool = False
     restarts: int = 0
     model_id: str | None = None
+    model_dir: str | None = None
+    load_params: dict[str, Any] = field(default_factory=dict)
     closed: bool = False
+    last_used: float = 0.0
+    busy: bool = False
 
 
 class Supervisor:
@@ -72,6 +76,17 @@ class Supervisor:
         self.shutdown_timeout = shutdown_timeout
         self.send_timeout = send_timeout
         self._processes: dict[str, EngineProcess] = {}
+        # One job (load + protocol exchange) at a time per engine process: a sidecar has a
+        # single stdin/stdout pipe and Engine Protocol v1 is strictly request/response per job.
+        # Concurrent jobs for the same engine wait here instead of interleaving frames.
+        self._engine_locks: dict[str, asyncio.Lock] = {}
+
+    def engine_lock(self, engine_id: str) -> asyncio.Lock:
+        lock = self._engine_locks.get(engine_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._engine_locks[engine_id] = lock
+        return lock
 
     # ---- process management ----
     async def spawn(self, descriptor: EngineDescriptor) -> EngineProcess:
@@ -132,6 +147,10 @@ class Supervisor:
         self._processes.pop(ep.descriptor.id, None)
 
     async def shutdown(self, engine_id: str) -> None:
+        async with self.engine_lock(engine_id):
+            await self._shutdown_unlocked(engine_id)
+
+    async def _shutdown_unlocked(self, engine_id: str) -> None:
         ep = self._processes.get(engine_id)
         if ep is None:
             return
@@ -155,9 +174,10 @@ class Supervisor:
             await self.shutdown(engine_id)
 
     async def kill(self, engine_id: str) -> None:
-        ep = self._processes.get(engine_id)
-        if ep is not None:
-            await self._close(ep)
+        async with self.engine_lock(engine_id):
+            ep = self._processes.get(engine_id)
+            if ep is not None:
+                await self._close(ep)
 
     # ---- protocol I/O ----
     async def send(
@@ -176,7 +196,11 @@ class Supervisor:
             )
         except FrameError:
             raise
-        except (BrokenPipeError, ConnectionResetError, asyncio.TimeoutError) as e:
+        except asyncio.TimeoutError as e:
+            raise DomainError(
+                ErrorCode.TIMEOUT, f"engine `{ep.descriptor.id}` is not reading input (send timed out)"
+            ) from e
+        except (BrokenPipeError, ConnectionResetError) as e:
             raise EngineCrashedError(ep.descriptor.id, f"write failed: {e}") from e
 
     async def recv(self, ep: EngineProcess, timeout: float | None = None) -> Frame:
@@ -227,17 +251,43 @@ class Supervisor:
     async def load(
         self, descriptor: EngineDescriptor, model_id: str, model_dir: str, params: dict | None = None
     ) -> EngineProcess:
-        """Ensure the engine is running and loaded with `model_id`."""
+        """Ensure the engine is running and loaded with `model_id` (+ `model_dir`/`params`).
+
+        The same process is reused only when model, model dir and load params all match;
+        otherwise a new `load` is sent (engines accept a reload while Loaded).
+        """
+        async with self.engine_lock(descriptor.id):
+            return await self._load_unlocked(descriptor, model_id, model_dir, params)
+
+    async def _load_unlocked(
+        self, descriptor: EngineDescriptor, model_id: str, model_dir: str, params: dict | None = None
+    ) -> EngineProcess:
         ep = await self.start_engine(descriptor)
-        if ep.model_id == model_id:
+        load_params = dict(params or {})
+        if (
+            ep.model_id == model_id
+            and ep.model_dir == model_dir
+            and ep.load_params == load_params
+        ):
+            ep.last_used = time.monotonic()
             return ep
+        ep.busy = True
+        try:
+            return await self._load_on(ep, model_id, model_dir, load_params)
+        finally:
+            ep.busy = False
+            ep.last_used = time.monotonic()
+
+    async def _load_on(
+        self, ep: EngineProcess, model_id: str, model_dir: str, load_params: dict[str, Any]
+    ) -> EngineProcess:
         await self.send(
             ep,
             {
                 "type": "load",
                 "model_id": model_id,
                 "model_dir": model_dir,
-                "params": params or {},
+                "params": load_params,
             },
         )
         deadline = time.monotonic() + self.load_timeout
@@ -249,6 +299,9 @@ class Supervisor:
             frame = await self.recv(ep, timeout=remaining)
             if frame.type == "ready":
                 ep.model_id = model_id
+                ep.model_dir = model_dir
+                ep.load_params = load_params
+                ep.last_used = time.monotonic()
                 return ep
             if frame.type == "error":
                 h = frame.header
@@ -260,6 +313,60 @@ class Supervisor:
 
     # ---- job execution ----
     async def run_job(
+        self,
+        ep: EngineProcess,
+        job_id: str,
+        params: dict[str, Any],
+        inputs: list[dict[str, Any]],
+        on_message: Callable[[Frame], Any] | None = None,
+        on_audio_out: Callable[[list[float], int], None] | None = None,
+        cancel_event: asyncio.Event | None = None,
+    ) -> dict[str, Any]:
+        async with self.engine_lock(ep.descriptor.id):
+            return await self._run_job_locked(
+                ep, job_id, params, inputs, on_message, on_audio_out, cancel_event
+            )
+
+    async def load_and_run_job(
+        self,
+        descriptor: EngineDescriptor,
+        model_id: str,
+        model_dir: str,
+        params: dict[str, Any],
+        job_id: str,
+        inputs: list[dict[str, Any]],
+        on_message: Callable[[Frame], Any] | None = None,
+        on_audio_out: Callable[[list[float], int], None] | None = None,
+        cancel_event: asyncio.Event | None = None,
+    ) -> dict[str, Any]:
+        """Load (if needed) and run one job while holding the engine lock, so no other job can
+        interleave frames or reload the model between the load and the job."""
+        async with self.engine_lock(descriptor.id):
+            ep = await self._load_unlocked(descriptor, model_id, model_dir, params)
+            return await self._run_job_locked(
+                ep, job_id, params, inputs, on_message, on_audio_out, cancel_event
+            )
+
+    async def _run_job_locked(
+        self,
+        ep: EngineProcess,
+        job_id: str,
+        params: dict[str, Any],
+        inputs: list[dict[str, Any]],
+        on_message: Callable[[Frame], Any] | None = None,
+        on_audio_out: Callable[[list[float], int], None] | None = None,
+        cancel_event: asyncio.Event | None = None,
+    ) -> dict[str, Any]:
+        ep.busy = True
+        try:
+            return await self._run_job(
+                ep, job_id, params, inputs, on_message, on_audio_out, cancel_event
+            )
+        finally:
+            ep.busy = False
+            ep.last_used = time.monotonic()
+
+    async def _run_job(
         self,
         ep: EngineProcess,
         job_id: str,
@@ -295,12 +402,63 @@ class Supervisor:
         cancel_sent = False
         cancel_deadline: float | None = None
 
+        # Set when a live-input job hits the send timeout (docs/protocol.md §5.1: the job ends
+        # with error `audio_overflow` instead of silently dropping audio).
+        overflow = asyncio.Event()
+        live_stats = {"chunks": 0, "bytes": 0, "dropped_bytes": 0}
+
+        async def _send_live(ep_ref: EngineProcess, header: dict[str, Any], chunk: bytes) -> bool:
+            """Send one live audio frame with SEND_TIMEOUT backpressure. Returns False to stop."""
+            deadline = time.monotonic() + self.send_timeout
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    return False
+                try:
+                    await self.send(ep_ref, header, chunk, timeout=0.25)
+                    live_stats["chunks"] += 1
+                    live_stats["bytes"] += len(chunk)
+                    return True
+                except EngineCrashedError:
+                    raise
+                except DomainError as e:
+                    if e.code != ErrorCode.TIMEOUT:
+                        raise
+                if time.monotonic() >= deadline:
+                    overflow.set()
+                    return False
+                await asyncio.sleep(0.01)
+
         async def send_inputs() -> None:
             for item in inputs:
                 if cancel_event is not None and cancel_event.is_set():
                     return
                 t = item.get("type")
-                if t == "audio":
+                if t == "live":
+                    # Stream audio from an asyncio.Queue fed by the WebSocket mic endpoint.
+                    # Queue items: bytes of f32le mono PCM, or None to finish.
+                    q = item["queue"]
+                    rate = int(item.get("rate", 16000))
+                    header = {
+                        "type": "audio_in",
+                        "job_id": job_id,
+                        "rate": rate,
+                        "channels": 1,
+                        "format": "f32le",
+                    }
+                    while True:
+                        if cancel_event is not None and cancel_event.is_set():
+                            return
+                        if overflow.is_set():
+                            return
+                        chunk = await q.get()
+                        if chunk is None:
+                            break
+                        if not chunk:
+                            continue
+                        ok = await _send_live(ep, header, chunk)
+                        if not ok:
+                            return
+                elif t == "audio":
                     samples = item.get("samples") or []
                     payload = _struct.pack(f"<{len(samples)}f", *samples)
                     await self.send(
@@ -346,6 +504,13 @@ class Supervisor:
                         raise DomainError(
                             ErrorCode.TIMEOUT, f"engine did not confirm cancel of `{job_id}` in time"
                         )
+                if overflow.is_set() and not cancel_sent:
+                    cancel_sent = True
+                    cancel_deadline = time.monotonic() + self.cancel_timeout
+                    try:
+                        await self.send(ep, {"type": "cancel", "job_id": job_id})
+                    except DomainError:
+                        pass
                 if cancel_event is not None and cancel_event.is_set() and not cancel_sent:
                     cancel_sent = True
                     cancel_deadline = time.monotonic() + self.cancel_timeout
@@ -354,6 +519,14 @@ class Supervisor:
                     frame = await self.recv(ep, timeout=timeout)
                 except DomainError as e:
                     if e.code == ErrorCode.TIMEOUT and cancel_deadline is not None:
+                        if overflow.is_set():
+                            terminal = {
+                                "status": "error",
+                                "error_code": ErrorCode.AUDIO_OVERFLOW.value,
+                                "error_message": "audio input could not be delivered in time (engine is slower than real time)",
+                                "fatal": False,
+                            }
+                            break
                         raise DomainError(
                             ErrorCode.TIMEOUT, f"engine did not confirm cancel of `{job_id}` in time"
                         ) from e
@@ -447,9 +620,26 @@ class Supervisor:
                         "error_message": frame.header.get("message", ""),
                         "fatal": bool(frame.header.get("fatal", False)),
                     }
-                else:
+                if terminal is None:
                     log.warning("unexpected message during job %s: %s", job_id, frame.header)
+                    continue
+                if overflow.is_set():
+                    # docs/protocol.md §5.1: live input could not be delivered within
+                    # SEND_TIMEOUT -> job ends with `audio_overflow` (partial text is kept).
+                    terminal = {
+                        "status": "error",
+                        "error_code": ErrorCode.AUDIO_OVERFLOW.value,
+                        "error_message": "audio input could not be delivered in time (engine is slower than real time)",
+                        "fatal": False,
+                    }
         finally:
+            ep.last_used = time.monotonic()
+            for item in inputs:
+                if item.get("type") == "live":
+                    try:
+                        item["queue"].put_nowait(None)
+                    except Exception:  # noqa: BLE001
+                        pass
             if not input_task.done():
                 input_task.cancel()
                 try:
@@ -467,8 +657,55 @@ class Supervisor:
             "committed": committed,
             "provisional": provisional,
             "chunks": chunks,
+            "live_stats": dict(live_stats),
         }
         return out
+
+
+    def running_engines(self) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        out: list[dict[str, Any]] = []
+        for engine_id, ep in self._processes.items():
+            alive = not ep.closed and ep.proc.returncode is None
+            out.append(
+                {
+                    "id": engine_id,
+                    "running": alive,
+                    "busy": ep.busy,
+                    "model_id": ep.model_id,
+                    "model_dir": ep.model_dir,
+                    "pid": ep.proc.pid if alive else None,
+                    "idle_seconds": round(now - ep.last_used, 2) if alive else None,
+                }
+            )
+        return out
+
+    async def unload_idle(self, idle_seconds: float) -> list[str]:
+        """Stop engine processes that have been idle for at least `idle_seconds` (0 = disabled)."""
+        if idle_seconds <= 0:
+            return []
+        now = time.monotonic()
+        unloaded: list[str] = []
+        for engine_id, ep in list(self._processes.items()):
+            if ep.closed or ep.proc.returncode is not None:
+                continue
+            if ep.busy:
+                continue
+            if now - ep.last_used >= idle_seconds:
+                async with self.engine_lock(engine_id):
+                    cur = self._processes.get(engine_id)
+                    if (
+                        cur is None
+                        or cur.closed
+                        or cur.proc.returncode is not None
+                        or cur.busy
+                        or time.monotonic() - cur.last_used < idle_seconds
+                    ):
+                        continue
+                    log.info("unloading idle engine %s after %.1fs", engine_id, time.monotonic() - cur.last_used)
+                    await self._shutdown_unlocked(engine_id)
+                    unloaded.append(engine_id)
+        return unloaded
 
 
 def _engine_env() -> dict[str, str]:

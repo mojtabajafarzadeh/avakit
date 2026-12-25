@@ -27,7 +27,8 @@ def app(tmp_path, echo_engine_dir):
 
 @pytest.fixture()
 def client(app):
-    with TestClient(app, base_url="http://localhost:8765") as c:
+    # Every /api request needs the session token (X-Avakit-Token); send it by default.
+    with TestClient(app, base_url="http://localhost:8765", headers={"X-Avakit-Token": TOKEN}) as c:
         yield c
 
 
@@ -118,6 +119,7 @@ def test_cancel_job(client):
 def test_job_without_token_forbidden(client):
     r = client.post(
         "/api/jobs",
+        headers={"X-Avakit-Token": ""},
         json={"engine_id": "echo", "inputs": []},
     )
     assert r.status_code == 403

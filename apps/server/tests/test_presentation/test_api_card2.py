@@ -67,7 +67,7 @@ def bina_client(tmp_path):
     data_dir = tmp_path / "data"
     _install_engine(data_dir, "bina", binary)
     app = create_app(Settings(port=8765, data_dir=data_dir), token=TOKEN, token_provided=True)
-    with TestClient(app, base_url="http://localhost:8765") as c:
+    with TestClient(app, base_url="http://localhost:8765", headers=H) as c:
         yield c
 
 
@@ -79,7 +79,7 @@ def dpdfnet_client(tmp_path):
     data_dir = tmp_path / "data"
     _install_engine(data_dir, "dpdfnet", binary)
     app = create_app(Settings(port=8765, data_dir=data_dir), token=TOKEN, token_provided=True)
-    with TestClient(app, base_url="http://localhost:8765") as c:
+    with TestClient(app, base_url="http://localhost:8765", headers=H) as c:
         yield c
 
 

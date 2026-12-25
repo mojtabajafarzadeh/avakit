@@ -34,6 +34,8 @@ class ErrorCode(str, Enum):
     ARTIFACT_NOT_FOUND = "artifact_not_found"
     ARTIFACT_WRITE_FAILED = "artifact_write_failed"
     FORBIDDEN = "forbidden"
+    JOB_NOT_FOUND = "job_not_found"
+    NOT_FOUND = "not_found"
 
 
 class DomainError(Exception):

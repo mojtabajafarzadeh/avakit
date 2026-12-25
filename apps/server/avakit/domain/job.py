@@ -41,6 +41,7 @@ class Job:
     artifact_id: str | None = None
     artifact_ids: list[str] = field(default_factory=list)
     artifact_error: str | None = None
+    engine_kind: str | None = None
 
     @property
     def text(self) -> str:
@@ -66,4 +67,5 @@ class Job:
             "artifact_id": self.artifact_id,
             "artifact_ids": list(self.artifact_ids),
             "artifact_error": self.artifact_error,
+            "engine_kind": self.engine_kind,
         }

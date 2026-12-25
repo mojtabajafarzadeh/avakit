@@ -10,6 +10,8 @@ Input preparation follows docs/architecture.md §6.3:
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import logging
 import shutil
 import tempfile
@@ -34,11 +36,15 @@ from ..infrastructure.audio_io import (
     decode_audio_to_f32,
     encode_f32_to_wav,
     render_pdf_pages,
+    wav_pcm16_chunks,
 )
 from ..infrastructure.db import Database
 from ..infrastructure.model_manager import ModelManager
+from ..infrastructure.pipeline_store import PipelineStore
 from ..infrastructure.registry import EngineRegistry
+from ..infrastructure.settings_store import SettingsStore
 from ..infrastructure.supervisor import Supervisor
+from ..infrastructure.uploads import UploadStore
 
 log = logging.getLogger("avakit.jobs")
 
@@ -65,6 +71,47 @@ class EventHub:
                 log.warning("dropping UI event, websocket client too slow")
 
 
+class ConcurrencyLimiter:
+    """Async semaphore whose limit can be changed at runtime (settings.max_concurrent_jobs)."""
+
+    def __init__(self, limit: int):
+        self.limit = max(1, int(limit))
+        self.active = 0
+        self._waiters: list[asyncio.Future] = []
+
+    async def acquire(self) -> None:
+        while self.active >= self.limit:
+            fut = asyncio.get_running_loop().create_future()
+            self._waiters.append(fut)
+            try:
+                await fut
+            finally:
+                if fut in self._waiters:
+                    self._waiters.remove(fut)
+        self.active += 1
+
+    def release(self) -> None:
+        self.active = max(0, self.active - 1)
+        self._wake()
+
+    async def __aenter__(self) -> "ConcurrencyLimiter":
+        await self.acquire()
+        return self
+
+    async def __aexit__(self, *exc: Any) -> None:
+        self.release()
+
+    def set_limit(self, n: int) -> None:
+        self.limit = max(1, int(n))
+        self._wake()
+
+    def _wake(self) -> None:
+        for fut in self._waiters:
+            if not fut.done():
+                fut.set_result(None)
+        self._waiters.clear()
+
+
 class AppState:
     def __init__(self, settings: Settings, token: str | None):
         self.settings = settings
@@ -81,16 +128,73 @@ class AppState:
         self.jobs: dict[str, Job] = {}
         self.job_tasks: dict[str, asyncio.Task] = {}
         self.job_cancel: dict[str, asyncio.Event] = {}
-        self.semaphore = asyncio.Semaphore(settings.max_concurrent_jobs)
-        self.tmp_dir = settings.data_dir / "tmp"
         self.db = Database(settings.data_dir / "avakit.db")
+        self.settings_store = SettingsStore(self.db)
+        self.settings_store.load_all()
+        self.limiter = ConcurrencyLimiter(
+            int(self.settings_store.get("max_concurrent_jobs") or settings.max_concurrent_jobs)
+        )
+        # backwards-compatible alias
+        self.semaphore = self.limiter
+        self.tmp_dir = settings.data_dir / "tmp"
         self.artifacts = ArtifactStore(self.db, settings.data_dir / "artifacts")
         self.artifacts.artifacts_dir.mkdir(parents=True, exist_ok=True)
         self.models = ModelManager(self.db, settings.data_dir / "models")
         self.model_tasks: dict[tuple[str, str], asyncio.Task] = {}
+        self.pipelines = PipelineStore(self.db, self.settings_store)
+        self.pipeline_runs: dict[str, dict[str, Any]] = {}
+        self.uploads_dir = settings.data_dir / "uploads"
+        self.uploads_dir.mkdir(parents=True, exist_ok=True)
+        self.uploads = UploadStore(self.uploads_dir)
+        self._idle_task: asyncio.Task | None = None
+        self._closed = False
+
+    def start_background(self) -> None:
+        if self._idle_task is None:
+            self._idle_task = asyncio.create_task(_idle_unload_loop(self))
+
+    async def stop_background(self) -> None:
+        t = self._idle_task
+        self._idle_task = None
+        if t is not None:
+            t.cancel()
+            try:
+                await t
+            except (asyncio.CancelledError, Exception):
+                pass
 
     def close(self) -> None:
-        self.db.close()
+        if not self._closed:
+            self._closed = True
+            self.db.close()
+
+
+async def _idle_unload_loop(state: AppState) -> None:
+    """PLAN card 17: unload idle engines after `idle_unload_seconds` (default 300, 0 disables).
+
+    Ticks every 250 ms so a settings change takes effect immediately.
+    """
+    while True:
+        await asyncio.sleep(0.25)
+        try:
+            idle = float(state.settings_store.get("idle_unload_seconds") or 0)
+        except (TypeError, ValueError):
+            idle = 0.0
+        if idle <= 0:
+            continue
+        try:
+            unloaded = await state.supervisor.unload_idle(idle)
+            for eid in unloaded:
+                state.events.publish(
+                    {
+                        "event": "engine://status",
+                        "engine_id": eid,
+                        "running": False,
+                        "reason": "idle_unloaded",
+                    }
+                )
+        except Exception as e:  # noqa: BLE001
+            log.warning("idle unload loop error: %s", e)
 
 
 def audio_target_rate(descriptor: EngineDescriptor) -> int:
@@ -138,7 +242,18 @@ def validate_file_input(path: Path, accepted: set[str]) -> None:
 
 
 async def _resolve_artifact_input(state: AppState, item: dict[str, Any]) -> dict[str, Any]:
-    """Replace an `{"artifact_id": ...}` input with a concrete text/audio/file input."""
+    """Replace an `{"artifact_id": ...}` or `{"upload_id": ...}` input with a concrete input."""
+    if item.get("upload_id") and not item.get("artifact_id"):
+        up = state.uploads.get(str(item["upload_id"]))
+        return {
+            "type": item.get("type") or "file",
+            "path": str(up.path),
+            "mime": item.get("mime"),
+            "lang": item.get("lang"),
+            "rate": item.get("rate"),
+            "channels": item.get("channels"),
+            "filename": up.name,
+        }
     if not item.get("artifact_id"):
         return item
     art = state.artifacts.get(str(item["artifact_id"]))
@@ -285,11 +400,23 @@ async def prepare_single_inputs(
         t = item.get("type")
         if t == "text":
             prepared.append({"type": "text", "text": item.get("text", ""), "lang": item.get("lang")})
+        elif t == "live":
+            if "audio" not in accepted:
+                raise DomainError(
+                    ErrorCode.INVALID_INPUT, "engine does not accept audio (live microphone input)"
+                )
+            rate = audio_target_rate(descriptor)
+            prepared.append({"type": "live", "queue": item["queue"], "rate": rate})
         elif t == "audio":
             path = Path(item.get("path", ""))
             validate_file_input(path, accepted)
             rate = audio_target_rate(descriptor)
-            samples = await decode_audio_to_f32(path, rate, int(item.get("channels") or 1))
+            max_seconds = float(
+                state.settings_store.get("max_audio_seconds") or state.settings.max_audio_seconds
+            )
+            samples = await decode_audio_to_f32(
+                path, rate, int(item.get("channels") or 1), max_seconds=max_seconds
+            )
             prepared.append({"type": "audio", "samples": samples, "rate": rate, "channels": 1})
         elif t == "file":
             path = Path(item.get("path", ""))
@@ -369,8 +496,10 @@ async def run_job_task(
                 )
                 pdf_path = Path(pdf_inputs[0]["path"])
                 validate_file_input(pdf_path, accepted)
+                dpi = int(state.settings_store.get("pdf_render_dpi") or 200)
+                max_pages = int(state.settings_store.get("max_pdf_pages") or 200)
                 pages = await asyncio.to_thread(
-                    render_pdf_pages, pdf_path, job_tmp, job.id
+                    render_pdf_pages, pdf_path, job_tmp, job.id, dpi, max_pages
                 )
                 plans: list[tuple[int, list[dict[str, Any]]]] = [
                     (n + 1, [{"type": "file", "path": str(p), "mime": "image/png"}])
@@ -382,22 +511,36 @@ async def run_job_task(
                 plans = [(1, prepared)]
                 page_count = 1
 
-            ep = await state.supervisor.load(descriptor, model_id, resolved_model_dir)
 
             def on_message(frame):
-                publish(
-                    {"event": f"job://{frame.type}", "job_id": job.id, "header": frame.header}
-                )
+                ev: dict[str, Any] = {
+                    "event": f"job://{frame.type}",
+                    "job_id": job.id,
+                    "header": frame.header,
+                }
+                if frame.type == "partial":
+                    try:
+                        d = json.loads(frame.payload.decode("utf-8"))
+                        if isinstance(d, dict):
+                            ev["committed"] = str(d.get("committed", ""))
+                            ev["provisional"] = str(d.get("provisional", ""))
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        pass
+                publish(ev)
 
             def on_audio_out(samples: list[float], rate: int) -> None:
                 job.audio_out.extend(samples)
                 job.audio_rate = rate
+                # Stream PCM16 chunks to the UI so playback can start before the job ends
+                # (PLAN card 14: "پخش قبل از پایان تولید شروع می‌شود").
+                pcm16 = wav_pcm16_chunks(samples, rate)[0]
                 publish(
                     {
                         "event": "job://audio",
                         "job_id": job.id,
                         "rate": rate,
                         "samples": len(samples),
+                        "pcm16_b64": base64.b64encode(pcm16).decode("ascii"),
                     }
                 )
 
@@ -412,10 +555,16 @@ async def run_job_task(
                 page_job_id = (
                     f"{job.id}-p{page_no:03d}" if page_count > 1 else job.id
                 )
-                res = await state.supervisor.run_job(
-                    ep,
-                    page_job_id,
+                # Load (if the process is not already loaded with this model/dir/params) and
+                # run under the supervisor's per-engine lock. Engines read load-time params
+                # (`threads`, bina `reader`/`single`, dpdfnet `mode`/`attenuation_limit_db`)
+                # from the `load` message; the Supervisor reloads only when they change.
+                res = await state.supervisor.load_and_run_job(
+                    descriptor,
+                    model_id,
+                    resolved_model_dir,
                     job.params,
+                    page_job_id,
                     page_inputs,
                     on_message=on_message,
                     on_audio_out=on_audio_out,
@@ -497,9 +646,12 @@ def start_job(
 ) -> Job:
     if engine_id not in state.engines:
         state.engines.get(engine_id)  # raises EngineNotFoundError
+    descriptor = state.engines.get(engine_id)
     # Validate artifact references up front so the caller gets a synchronous 404.
     artifact_input_ids: list[str] = []
     for item in inputs:
+        if item.get("upload_id") and not item.get("artifact_id"):
+            state.uploads.get(str(item["upload_id"]))
         if item.get("artifact_id"):
             state.artifacts.get(str(item["artifact_id"]))
             artifact_input_ids.append(str(item["artifact_id"]))
@@ -510,7 +662,12 @@ def start_job(
         state.artifacts.get(parent_id)
     job_id = new_job_id()
     job = Job(
-        id=job_id, engine_id=engine_id, model_id=model_id, params=params, parent_id=parent_id
+        id=job_id,
+        engine_id=engine_id,
+        model_id=model_id or descriptor.manifest.default_model_id(),
+        params=effective_params(descriptor, params),
+        parent_id=parent_id,
+        engine_kind=descriptor.manifest.kind,
     )
     state.jobs[job_id] = job
     state.job_cancel[job_id] = asyncio.Event()

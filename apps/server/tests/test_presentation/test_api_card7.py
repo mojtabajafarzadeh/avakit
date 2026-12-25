@@ -19,7 +19,7 @@ def client(tmp_path, echo_engine_dir):
     (data_dir / "engines").mkdir(parents=True, exist_ok=True)
     shutil.copytree(echo_engine_dir, data_dir / "engines" / "echo")
     app = create_app(Settings(port=8765, data_dir=data_dir), token=TOKEN, token_provided=True)
-    with TestClient(app, base_url="http://localhost:8765") as c:
+    with TestClient(app, base_url="http://localhost:8765", headers=H) as c:
         yield c
 
 
@@ -145,7 +145,9 @@ def test_delete_artifact(client):
 
 def test_delete_requires_token(client):
     job = _run_text_job(client, "x")
-    r = client.delete(f"/api/artifacts/{job['artifact_id']}")
+    r = client.delete(
+        f"/api/artifacts/{job['artifact_id']}", headers={"X-Avakit-Token": ""}
+    )
     assert r.status_code == 403
 
 
@@ -284,7 +286,7 @@ def test_static_ui_serving(tmp_path, monkeypatch, echo_engine_dir):
     (data_dir / "engines").mkdir(parents=True)
     shutil.copytree(echo_engine_dir, data_dir / "engines" / "echo")
     app = create_app(Settings(port=8765, data_dir=data_dir), token=TOKEN, token_provided=True)
-    with TestClient(app, base_url="http://localhost:8765") as c:
+    with TestClient(app, base_url="http://localhost:8765", headers=H) as c:
         r = c.get("/")
         assert r.status_code == 200
         assert r.headers["content-type"].startswith("text/html")

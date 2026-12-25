@@ -136,7 +136,7 @@ def client(tmp_path, echo_engine_dir, srv):
     shutil.copytree(echo_engine_dir, dst)
     _write_echo_with_models(dst, srv.base)
     app = create_app(Settings(port=8765, data_dir=data_dir), token=TOKEN, token_provided=True)
-    with TestClient(app, base_url="http://localhost:8765") as c:
+    with TestClient(app, base_url="http://localhost:8765", headers=H) as c:
         yield c
 
 
@@ -192,10 +192,10 @@ def test_get_unknown_model_404_and_unknown_engine(client):
 
 
 def test_download_endpoint_requires_token(client, srv):
-    r = client.post("/api/models/echo/m1/download")
+    r = client.post("/api/models/echo/m1/download", headers={"X-Avakit-Token": ""})
     assert r.status_code == 403
-    r = client.post("/api/models/echo/m1/download", headers=H, json={}, params={"wait": "true"})
-    # token accepted, but body requires json and server is up; this should succeed (403 check above is the point)
+    assert r.json()["code"] == "forbidden"
+    r = client.post("/api/models/echo/m1/download", json={}, params={"wait": "true"})
     assert r.status_code == 200, r.text
 
 

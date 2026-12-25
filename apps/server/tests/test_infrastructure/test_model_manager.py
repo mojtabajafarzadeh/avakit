@@ -116,8 +116,10 @@ def mgr(tmp_path: Path):
 
 
 def test_migration_v2_creates_model_state(tmp_path):
+    from avakit.infrastructure.db import SCHEMA_VERSION
+
     db = Database(tmp_path / "avakit.db")
-    assert db.schema_version() == 2
+    assert db.schema_version() == SCHEMA_VERSION >= 2
     cols = [r["name"] for r in db.conn.execute("PRAGMA table_info(model_state)").fetchall()]
     assert set(cols) == {
         "engine_id",

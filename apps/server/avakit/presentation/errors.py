@@ -9,6 +9,8 @@ from ..domain.errors import DomainError, ErrorCode
 _HTTP_STATUS = {
     ErrorCode.ENGINE_NOT_FOUND.value: 404,
     ErrorCode.ARTIFACT_NOT_FOUND.value: 404,
+    ErrorCode.JOB_NOT_FOUND.value: 404,
+    ErrorCode.NOT_FOUND.value: 404,
     ErrorCode.INVALID_REQUEST.value: 400,
     ErrorCode.INVALID_INPUT.value: 400,
     ErrorCode.INVALID_MODEL.value: 400,

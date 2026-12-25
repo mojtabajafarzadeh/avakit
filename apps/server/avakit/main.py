@@ -8,6 +8,7 @@ from pathlib import Path
 import os
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -15,7 +16,15 @@ from .config import Settings
 from .domain.errors import DomainError
 from .domain.protocol import PROTOCOL_VERSION
 from .presentation.errors import domain_error_handler
-from .presentation.routers import artifacts, engines, jobs, models
+from .presentation.routers import (
+    artifacts,
+    engines,
+    jobs,
+    models,
+    pipelines,
+    settings as settings_router,
+    uploads,
+)
 from .presentation.security import host_header_allowed, origin_allowed, token_valid
 from .presentation.state import AppState
 from .presentation.websocket import router as ws_router
@@ -41,9 +50,11 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         state.engines.scan()
+        state.start_background()
         try:
             yield
         finally:
+            await state.stop_background()
             await state.supervisor.shutdown_all()
             state.close()
 
@@ -62,9 +73,16 @@ def create_app(
             return JSONResponse(
                 status_code=403, content={"code": "forbidden", "message": "invalid Origin"}
             )
-        # Token required for mutating requests and for all /api access when a token is set
-        if request.method in MUTATING_METHODS and not token_valid(
-            state.token, request.headers.get("x-avakit-token")
+        # Token required for every /api request except /api/health (mission §6.1: no
+        # management API stays open just because it is on localhost). Mutating requests and
+        # all other API routes accept the token in `X-Avakit-Token` or `?token=` (needed by
+        # <audio>/<img>/<a> URLs and WebSocket). Static UI files and /api/health stay open.
+        path = request.url.path
+        is_api = path == "/api" or path.startswith("/api/")
+        needs_token = is_api and path != "/api/health"
+        if (needs_token or request.method in MUTATING_METHODS) and not token_valid(
+            state.token,
+            request.headers.get("x-avakit-token") or request.query_params.get("token"),
         ):
             return JSONResponse(
                 status_code=403,
@@ -73,10 +91,26 @@ def create_app(
         return await call_next(request)
 
     app.add_exception_handler(DomainError, domain_error_handler)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(_request: Request, exc: RequestValidationError):
+        # Stable `{code, message}` envelope instead of FastAPI's default 422 body; details
+        # only list the offending field locations and messages.
+        parts = []
+        for err in exc.errors()[:5]:
+            loc = ".".join(str(x) for x in err.get("loc", []) if x != "body")
+            parts.append(f"{loc}: {err.get('msg', 'invalid')}")
+        return JSONResponse(
+            status_code=400,
+            content={"code": "invalid_request", "message": "request validation failed: " + "; ".join(parts)},
+        )
     app.include_router(engines.router)
     app.include_router(jobs.router)
     app.include_router(artifacts.router)
     app.include_router(models.router)
+    app.include_router(uploads.router)
+    app.include_router(settings_router.router)
+    app.include_router(pipelines.router)
     app.include_router(ws_router)
 
     @app.get("/api/health")
