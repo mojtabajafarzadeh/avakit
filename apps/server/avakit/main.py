@@ -5,14 +5,17 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import os
+
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from .config import Settings
 from .domain.errors import DomainError
 from .domain.protocol import PROTOCOL_VERSION
 from .presentation.errors import domain_error_handler
-from .presentation.routers import engines, jobs
+from .presentation.routers import artifacts, engines, jobs
 from .presentation.security import host_header_allowed, origin_allowed, token_valid
 from .presentation.state import AppState
 from .presentation.websocket import router as ws_router
@@ -42,6 +45,7 @@ def create_app(
             yield
         finally:
             await state.supervisor.shutdown_all()
+            state.close()
 
     app = FastAPI(title="avakit", version="0.1.0", lifespan=lifespan)
     app.state.avakit = state
@@ -71,6 +75,7 @@ def create_app(
     app.add_exception_handler(DomainError, domain_error_handler)
     app.include_router(engines.router)
     app.include_router(jobs.router)
+    app.include_router(artifacts.router)
     app.include_router(ws_router)
 
     @app.get("/api/health")
@@ -80,5 +85,25 @@ def create_app(
             "protocol": PROTOCOL_VERSION,
             "engines": [d.id for d in state.engines.list()],
         }
+
+    # Serve the built React UI (PLAN §7: apps/web/dist) when it exists.
+    web_dir = Path(
+        os.environ.get("AVAKIT_WEB_DIR")
+        or (Path(__file__).resolve().parents[3] / "apps" / "web" / "dist")
+    ).resolve()
+    index_html = web_dir / "index.html"
+    if index_html.is_file():
+        assets = web_dir / "assets"
+        if assets.is_dir():
+            app.mount("/assets", StaticFiles(directory=str(assets)), name="web-assets")
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        async def spa_fallback(full_path: str):
+            if full_path == "api" or full_path.startswith("api/") or full_path == "ws":
+                return JSONResponse(status_code=404, content={"code": "not_found", "message": "not found"})
+            candidate = (web_dir / full_path).resolve()
+            if full_path and candidate.is_file() and web_dir in candidate.parents:
+                return FileResponse(candidate)
+            return FileResponse(index_html)
 
     return app

@@ -59,10 +59,58 @@ export interface Job {
   audio_samples: number;
   error_code: string | null;
   error_message: string | null;
+  parent_id: string | null;
+  artifact_id: string | null;
+  artifact_ids: string[];
+  artifact_error: string | null;
 }
 
 export interface Health {
   status: string;
   protocol: number;
   engines: string[];
+}
+
+export type ArtifactKind = 'audio' | 'text' | 'image' | 'pdf';
+
+export interface ArtifactSummary {
+  id: string;
+  kind: ArtifactKind;
+  path: string | null;
+  meta: Record<string, unknown>;
+  parent_id: string | null;
+  engine_id: string | null;
+  created_at: number;
+  job_id: string | null;
+  size_bytes: number | null;
+  mime: string | null;
+  valid: boolean;
+  has_text: boolean;
+  text?: string | null;
+  text_preview: string | null;
+}
+
+export interface ArtifactDetail extends ArtifactSummary {
+  children: ArtifactSummary[];
+}
+
+export interface ArtifactsResponse {
+  artifacts: ArtifactSummary[];
+  total: number;
+}
+
+export interface ArtifactTarget {
+  id: string;
+  kind: EngineDescriptor['kind'];
+  default_model: string | null;
+}
+
+export interface ArtifactTargetsResponse {
+  artifact_id: string;
+  kind: ArtifactKind;
+  targets: ArtifactTarget[];
+}
+
+export interface NotFoundError {
+  detail: string;
 }

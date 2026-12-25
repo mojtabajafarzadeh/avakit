@@ -36,6 +36,11 @@ class Job:
     result: dict[str, Any] | None = None
     error_code: str | None = None
     error_message: str | None = None
+    # source artifact for derived jobs (Artifact.parent_id) and produced artifact ids
+    parent_id: str | None = None
+    artifact_id: str | None = None
+    artifact_ids: list[str] = field(default_factory=list)
+    artifact_error: str | None = None
 
     @property
     def text(self) -> str:
@@ -57,4 +62,8 @@ class Job:
             "audio_samples": len(self.audio_out),
             "error_code": self.error_code,
             "error_message": self.error_message,
+            "parent_id": self.parent_id,
+            "artifact_id": self.artifact_id,
+            "artifact_ids": list(self.artifact_ids),
+            "artifact_error": self.artifact_error,
         }

@@ -13,6 +13,21 @@ router = APIRouter(prefix="/api", tags=["jobs"])
 def _resolve_inputs(inputs: list[JobInput]) -> list[dict]:
     out: list[dict] = []
     for item in inputs:
+        if item.artifact_id:
+            if item.type is not None and item.type not in ("text", "audio", "file"):
+                raise InvalidRequestError(f"unknown input type `{item.type}`")
+            out.append(
+                {
+                    "type": item.type,
+                    "artifact_id": item.artifact_id,
+                    "lang": item.lang,
+                    "rate": item.rate,
+                    "channels": item.channels,
+                }
+            )
+            continue
+        if item.type is None:
+            raise InvalidRequestError("input requires `type` (or `artifact_id`)")
         if item.type == "text":
             if item.text is None:
                 raise InvalidRequestError("text input requires `text`")
@@ -42,7 +57,7 @@ async def create_job(req: StartJobRequest, request: Request):
     state: AppState = request.app.state.avakit
     inputs = _resolve_inputs(req.inputs)
     job = start_job(
-        state, req.engine_id, req.model_id, req.model_dir, req.params, inputs
+        state, req.engine_id, req.model_id, req.model_dir, req.params, inputs, parent_id=req.parent_id
     )
     return job.to_dict()
 

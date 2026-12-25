@@ -47,6 +47,27 @@ def ffmpeg_available() -> bool:
     return shutil.which("ffmpeg") is not None
 
 
+def encode_f32_to_wav(samples: list[float], rate: int, channels: int = 1) -> bytes:
+    """Encode mono f32 samples as 16-bit PCM WAV bytes (stdlib `wave`)."""
+    import io
+    import wave
+
+    if rate <= 0:
+        raise DomainError(ErrorCode.INVALID_REQUEST, f"invalid sample rate: {rate}")
+    buf = io.BytesIO()
+    w = wave.open(buf, "wb")
+    w.setnchannels(channels)
+    w.setsampwidth(2)
+    w.setframerate(rate)
+    clipped = [
+        32767 if x >= 1.0 else (-32768 if x <= -1.0 else int(round(x * 32767)))
+        for x in samples
+    ]
+    w.writeframes(struct.pack(f"<{len(clipped)}h", *clipped))
+    w.close()
+    return buf.getvalue()
+
+
 def ffprobe_duration(path: Path) -> float | None:
     """Duration in seconds from ffprobe, or None if unavailable/unknown."""
     exe = shutil.which("ffprobe")

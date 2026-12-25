@@ -14,26 +14,28 @@ import logging
 import shutil
 import tempfile
 import time
-import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ..config import Settings
+from ..domain.artifact import Artifact, ArtifactKind
 from ..domain.engine import EngineDescriptor
 from ..domain.errors import (
     DomainError,
     ErrorCode,
-    InvalidInputError,
     ResourceExhaustedError,
 )
 from ..domain.job import Job, JobStatus, new_job_id
+from ..infrastructure.artifact_store import ArtifactStore
 from ..infrastructure.audio_io import (
     SUPPORTED_AUDIO_EXT,
     SUPPORTED_IMAGE_EXT,
     decode_audio_to_f32,
+    encode_f32_to_wav,
     render_pdf_pages,
 )
+from ..infrastructure.db import Database
 from ..infrastructure.registry import EngineRegistry
 from ..infrastructure.supervisor import Supervisor
 
@@ -80,6 +82,12 @@ class AppState:
         self.job_cancel: dict[str, asyncio.Event] = {}
         self.semaphore = asyncio.Semaphore(settings.max_concurrent_jobs)
         self.tmp_dir = settings.data_dir / "tmp"
+        self.db = Database(settings.data_dir / "avakit.db")
+        self.artifacts = ArtifactStore(self.db, settings.data_dir / "artifacts")
+        self.artifacts.artifacts_dir.mkdir(parents=True, exist_ok=True)
+
+    def close(self) -> None:
+        self.db.close()
 
 
 def audio_target_rate(descriptor: EngineDescriptor) -> int:
@@ -126,6 +134,140 @@ def validate_file_input(path: Path, accepted: set[str]) -> None:
     )
 
 
+async def _resolve_artifact_input(state: AppState, item: dict[str, Any]) -> dict[str, Any]:
+    """Replace an `{"artifact_id": ...}` input with a concrete text/audio/file input."""
+    if not item.get("artifact_id"):
+        return item
+    art = state.artifacts.get(str(item["artifact_id"]))
+    if not art.valid:
+        raise DomainError(ErrorCode.INVALID_INPUT, f"artifact `{art.id}` has no file on disk")
+    if art.kind == ArtifactKind.TEXT:
+        return {"type": "text", "text": art.text or "", "lang": item.get("lang")}
+    if art.kind == ArtifactKind.AUDIO:
+        return {
+            "type": "audio",
+            "path": art.path,
+            "rate": item.get("rate") or 16000,
+            "channels": item.get("channels") or 1,
+        }
+    if art.kind in (ArtifactKind.IMAGE, ArtifactKind.PDF):
+        mime = art.mime or ("application/pdf" if art.kind == ArtifactKind.PDF else "image/png")
+        return {"type": "file", "path": art.path, "mime": mime}
+    raise DomainError(ErrorCode.INVALID_INPUT, f"unsupported artifact kind `{art.kind.value}`")
+
+
+def _artifact_meta(
+    job: Job,
+    descriptor: EngineDescriptor,
+    result: dict[str, Any],
+    artifact_kind: ArtifactKind,
+) -> dict[str, Any]:
+    """meta_json for a job output artifact: engine/model/params plus kind-specific fields."""
+    rmeta = result.get("meta") or {}
+    meta: dict[str, Any] = {
+        "engine_id": job.engine_id,
+        "engine_kind": descriptor.manifest.kind,
+        "model_id": job.model_id,
+        "params": job.params,
+    }
+    if artifact_kind == ArtifactKind.AUDIO:
+        meta["sample_rate"] = job.audio_rate or rmeta.get("sample_rate")
+        meta["channels"] = 1
+        meta["samples"] = len(job.audio_out)
+        for k in ("input_rate", "input_samples", "output_samples"):
+            if k in rmeta:
+                meta[k] = rmeta[k]
+    elif artifact_kind == ArtifactKind.TEXT:
+        for k in ("language", "languages", "page_count"):
+            if k in rmeta:
+                meta[k] = rmeta[k]
+        if result.get("segments"):
+            meta["segments"] = result["segments"]
+        if result.get("lines"):
+            meta["lines"] = result["lines"]
+    for k, v in rmeta.items():
+        if k not in meta:
+            meta[k] = v
+    return meta
+
+
+def _save_artifacts(
+    state: AppState,
+    job: Job,
+    descriptor: EngineDescriptor,
+    result: dict[str, Any],
+) -> list[Artifact]:
+    """Persist the done job's output as Artifact(s) and remember their ids on the job."""
+    engine_kind = descriptor.manifest.kind
+    created: list[Artifact] = []
+    if engine_kind == "denoise" and job.audio_out:
+        rate = job.audio_rate or 16000
+        wav = encode_f32_to_wav(job.audio_out, rate)
+        meta = _artifact_meta(job, descriptor, result, ArtifactKind.AUDIO)
+        meta["duration_ms"] = int(round(len(job.audio_out) * 1000 / rate)) if rate else None
+        art = state.artifacts.create(
+            ArtifactKind.AUDIO,
+            meta,
+            data=wav,
+            ext="wav",
+            parent_id=job.parent_id,
+            engine_id=job.engine_id,
+            job_id=job.id,
+            mime="audio/wav",
+        )
+        created.append(art)
+    elif engine_kind == "tts" and job.audio_out:
+        rate = job.audio_rate or 24000
+        wav = encode_f32_to_wav(job.audio_out, rate)
+        meta = _artifact_meta(job, descriptor, result, ArtifactKind.AUDIO)
+        meta["duration_ms"] = int(round(len(job.audio_out) * 1000 / rate)) if rate else None
+        if isinstance(result.get("text"), str):
+            meta["source_text"] = result["text"]
+        art = state.artifacts.create(
+            ArtifactKind.AUDIO,
+            meta,
+            data=wav,
+            ext="wav",
+            parent_id=job.parent_id,
+            engine_id=job.engine_id,
+            job_id=job.id,
+            mime="audio/wav",
+        )
+        created.append(art)
+    elif engine_kind == "ocr" or (engine_kind == "stt"):
+        text = result.get("text")
+        if isinstance(text, str):
+            meta = _artifact_meta(job, descriptor, result, ArtifactKind.TEXT)
+            art = state.artifacts.create(
+                ArtifactKind.TEXT,
+                meta,
+                text=text,
+                parent_id=job.parent_id,
+                engine_id=job.engine_id,
+                job_id=job.id,
+                mime="text/plain; charset=utf-8",
+            )
+            created.append(art)
+    else:
+        # Generic fallback for any other engine kind: text result -> text artifact.
+        text = result.get("text")
+        if isinstance(text, str):
+            meta = _artifact_meta(job, descriptor, result, ArtifactKind.TEXT)
+            art = state.artifacts.create(
+                ArtifactKind.TEXT,
+                meta,
+                text=text,
+                parent_id=job.parent_id,
+                engine_id=job.engine_id,
+                job_id=job.id,
+                mime="text/plain; charset=utf-8",
+            )
+            created.append(art)
+    job.artifact_id = created[0].id if created else None
+    job.artifact_ids = [a.id for a in created]
+    return created
+
+
 async def prepare_single_inputs(
     state: AppState,
     descriptor: EngineDescriptor,
@@ -136,6 +278,7 @@ async def prepare_single_inputs(
     accepted = accepts_types(descriptor)
     prepared: list[dict[str, Any]] = []
     for item in inputs:
+        item = await _resolve_artifact_input(state, item)
         t = item.get("type")
         if t == "text":
             prepared.append({"type": "text", "text": item.get("text", ""), "lang": item.get("lang")})
@@ -166,8 +309,10 @@ async def run_job_task(
             publish({"event": "job://started", "job": job.to_dict()})
             descriptor = state.engines.get(job.engine_id)
             model_id = job.model_id or descriptor.manifest.default_model_id() or "default"
+            job.model_id = model_id
             cancel_event = state.job_cancel.setdefault(job.id, asyncio.Event())
             accepted = accepts_types(descriptor)
+            inputs = [await _resolve_artifact_input(state, i) for i in inputs]
 
             # ---- expand PDF inputs when the engine accepts image but not pdf (§6.3) ----
             pdf_inputs = [
@@ -273,6 +418,11 @@ async def run_job_task(
                 else:
                     job.result = last_result
                 job.status = JobStatus.DONE
+                try:
+                    _save_artifacts(state, job, descriptor, job.result or {})
+                except DomainError as e:
+                    log.error("could not store artifact for job %s: %s", job.id, e.message)
+                    job.artifact_error = e.message
             elif status == "cancelled":
                 job.status = JobStatus.CANCELLED
             else:
@@ -308,11 +458,25 @@ def start_job(
     model_dir: str | None,
     params: dict[str, Any],
     inputs: list[dict[str, Any]],
+    parent_id: str | None = None,
 ) -> Job:
     if engine_id not in state.engines:
         state.engines.get(engine_id)  # raises EngineNotFoundError
+    # Validate artifact references up front so the caller gets a synchronous 404.
+    artifact_input_ids: list[str] = []
+    for item in inputs:
+        if item.get("artifact_id"):
+            state.artifacts.get(str(item["artifact_id"]))
+            artifact_input_ids.append(str(item["artifact_id"]))
+    if parent_id is None and len(artifact_input_ids) == 1:
+        # A job fed from a single Artifact is a derived artifact of it (PLAN §3.3).
+        parent_id = artifact_input_ids[0]
+    if parent_id is not None:
+        state.artifacts.get(parent_id)
     job_id = new_job_id()
-    job = Job(id=job_id, engine_id=engine_id, model_id=model_id, params=params)
+    job = Job(
+        id=job_id, engine_id=engine_id, model_id=model_id, params=params, parent_id=parent_id
+    )
     state.jobs[job_id] = job
     state.job_cancel[job_id] = asyncio.Event()
     task = asyncio.create_task(run_job_task(state, job, inputs, model_dir))
@@ -333,3 +497,56 @@ def cancel_job(state: AppState, job_id: str) -> Job:
     if ev is not None and job.status in (JobStatus.QUEUED, JobStatus.RUNNING):
         ev.set()
     return job
+
+
+def artifact_accepts_target(descriptor: EngineDescriptor, artifact: Artifact) -> bool:
+    """True when `descriptor` can accept `artifact` directly or after a general host conversion.
+
+    - text -> engine accepts text
+    - audio -> engine accepts audio
+    - image -> engine accepts image
+    - pdf -> engine accepts pdf, or accepts image (host renders pages at 200 DPI, §6.3)
+    """
+    accepted = accepts_types(descriptor)
+    if artifact.kind == ArtifactKind.TEXT:
+        return "text" in accepted
+    if artifact.kind == ArtifactKind.AUDIO:
+        return "audio" in accepted
+    if artifact.kind == ArtifactKind.IMAGE:
+        return "image" in accepted
+    if artifact.kind == ArtifactKind.PDF:
+        return "pdf" in accepted or "image" in accepted
+    return False
+
+
+def check_artifact_target(descriptor: EngineDescriptor, artifact: Artifact) -> None:
+    if not artifact.valid:
+        raise DomainError(ErrorCode.INVALID_INPUT, f"artifact `{artifact.id}` has no file on disk")
+    if not artifact_accepts_target(descriptor, artifact):
+        raise DomainError(
+            ErrorCode.INVALID_INPUT,
+            f"engine `{descriptor.id}` does not accept artifact kind `{artifact.kind.value}`",
+        )
+
+
+def send_artifact_to_engine(
+    state: AppState,
+    artifact_id: str,
+    engine_id: str,
+    model_id: str | None = None,
+    model_dir: str | None = None,
+    params: dict[str, Any] | None = None,
+) -> Job:
+    """Use case SendArtifactTo: start a new job on `engine_id` with `artifact_id` as input."""
+    artifact = state.artifacts.get(artifact_id)
+    descriptor = state.engines.get(engine_id)
+    check_artifact_target(descriptor, artifact)
+    return start_job(
+        state,
+        engine_id,
+        model_id,
+        model_dir,
+        params or {},
+        [{"artifact_id": artifact.id}],
+        parent_id=artifact.id,
+    )

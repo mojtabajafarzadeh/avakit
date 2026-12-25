@@ -186,6 +186,24 @@ CREATE TABLE artifacts(
 - فایل‌های حجیم (audio/image/pdf) روی دیسک در `~/.local/share/avakit/artifacts/<artifact-id>.<ext>` نگه داشته می‌شوند و `path` نسبی/مطلق آن است.
 - `accepts` هسته OCR فقط `[{"type":"image"}]` است. تبدیل `pdf` به تصویر قاعده **عمومی host** است، نه مخصوص باینا: اگر Artifact از نوع `pdf` به هسته‌ای فرستاده شود که `image` را در `accepts` دارد ولی `pdf` را ندارد، host ابتدا PDF را با `pypdfium2` به صفحات تصویری ۲۰۰ DPI تبدیل می‌کند و برای هر صفحه یک job با همان `params` اجرا می‌کند. جزئیات شماره‌گذاری و تجمیع در §۶.۳.
 
+### امکان‌سازی (کارت ۷، پیاده‌سازی‌شده)
+
+- پیاده‌سازی: `apps/server/avakit/infrastructure/db.py` (sqlite3، migration با `PRAGMA user_version=1`) و `apps/server/avakit/infrastructure/artifact_store.py`.
+- جدول `artifacts` علاوه بر ستون‌های PLAN، ستون‌های افزودنی `job_id TEXT`، `size_bytes INTEGER`، `mime TEXT`، `valid INTEGER NOT NULL DEFAULT 1` دارد (همان معنای PLAN حفظ شده).
+- `id` با `uuid4().hex` ساخته می‌شود و هر id ورودی با `^[a-f0-9]{32}$` اعتبارسنجی می‌شود؛ `path`のみ با ترکیب `artifacts_dir / f"{id}.{ext}"` ساخته می‌شود (هیچ‌گاه از رشته کنترل‌نشده).
+- هر job موفق یک Artifact می‌سازد: `denoise`/`tts` → `audio` (WAV 16-bit PCM از `audio_out`، با `wave`)، `ocr`/`stt` → `text`، و برای هر kind دیگرِ موتور با خروجی متنی → `text`. `meta_json` شامل `engine_id`، `engine_kind`، `model_id`، `params`، `mime` و فیلدهای `meta` موتور (`sample_rate`، `samples`، `duration_ms`، `language`، `page_count`، `lines`، `segments`) است. `job.artifact_id` / `job.artifact_ids` در پاسخ job برمی‌گردد.
+- ورودی job می‌تواند به جای فایل، `{"artifact_id": "<id>"}` باشد؛ در این صورت `parent_id` خروجی به همان Artifact وصل می‌شود.
+- API کتابخانه:
+  - `GET /api/artifacts?kind=&limit=&offset=` → `{artifacts: [...], total}` (بدون متن کامل؛ `text_preview` حداکثر ۲۰۰۰ کاراکتر)
+  - `GET /api/artifacts/{id}` → جزئیات کامل + `children`
+  - `GET /api/artifacts/{id}/chain` → `{chain: [root, ..., id]}`
+  - `GET /api/artifacts/{id}/content` → متن خام یا فایل (پشتیبانی `Range`/206 برای `<audio>`؛ `?download=true` با `Content-Disposition: attachment`؛ `?max_chars=N` برای متن)
+  - `DELETE /api/artifacts/{id}` → حذف ردیف + فایل؛ فرزندان حفظ و `parent_id` آن‌ها `NULL` می‌شود
+  - `GET /api/artifact-targets/{id}` → فهرست هسته‌های سازگار بر اساس `accepts`
+  - `POST /api/artifacts/{id}/send` با `{engine_id, model_id?, model_dir?, params?}` → ایجاد job جدید با `parent_id = id`
+- صفحه `/library` (`apps/web/src/pages/LibraryPage.tsx`): فهرست/فیلتر/صفحه‌بندی، جزئیات، پخش صدا، نمایش تصویر/متن، لینک PDF، دریافت فایل، حذف، زنجیره parent و فرزندان، و «ارسال به…».
+- خطاها: `artifact_not_found` (404)، `artifact_write_failed` (500)، `invalid_input` برای kind ناسازگار (400).
+
 ## ۹. قرارداد manifest (`engine.json`)
 
 مسیر: `~/.local/share/avakit/engines/<id>/engine.json` (یا `$XDG_DATA_HOME/avakit/engines/<id>/engine.json`). نمونه از PLAN (`PLAN.md` §3.1):

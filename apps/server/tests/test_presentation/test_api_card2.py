@@ -167,3 +167,86 @@ def test_denoise_rejects_text_input(dpdfnet_client):
     job = _wait(dpdfnet_client, r.json()["id"])
     assert job["status"] == "error"
     assert job["error_code"] == "invalid_input"
+
+
+def test_denoise_job_stores_audio_artifact_and_can_resend(dpdfnet_client):
+    wav = INPUTS_DIR / "noisy-10s.wav"
+    if not wav.is_file():
+        pytest.skip("test noisy WAV not present")
+    r = dpdfnet_client.post(
+        "/api/jobs",
+        headers=H,
+        json={
+            "engine_id": "dpdfnet",
+            "model_dir": str(DPDFNET_MODELS),
+            "params": {"threads": 4},
+            "inputs": [{"type": "audio", "path": str(wav)}],
+        },
+    )
+    assert r.status_code == 200, r.text
+    job = _wait(dpdfnet_client, r.json()["id"])
+    assert job["status"] == "done", job
+    aid = job["artifact_id"]
+    assert aid, job
+    art = dpdfnet_client.get(f"/api/artifacts/{aid}").json()
+    assert art["kind"] == "audio"
+    assert art["engine_id"] == "dpdfnet"
+    assert art["valid"] is True
+    assert art["size_bytes"] > 44
+    assert art["meta"]["sample_rate"] == 16000
+    assert art["meta"]["samples"] == 160_000
+    assert art["meta"]["mime"] == "audio/wav"
+    # download the stored WAV and check the RIFF/WAVE header + data length
+    content = dpdfnet_client.get(f"/api/artifacts/{aid}/content")
+    assert content.status_code == 200
+    assert content.content[:4] == b"RIFF"
+    assert content.content[8:12] == b"WAVE"
+    # Range request (needed by <audio> seeking) returns 206
+    rr = dpdfnet_client.get(
+        f"/api/artifacts/{aid}/content", headers={"Range": "bytes=0-11"}
+    )
+    assert rr.status_code == 206
+    assert rr.content[:4] == b"RIFF"
+    # «ارسال به…» the same denoise engine: new audio artifact with parent_id = first
+    r2 = dpdfnet_client.post(
+        f"/api/artifacts/{aid}/send",
+        headers=H,
+        json={"engine_id": "dpdfnet", "model_dir": str(DPDFNET_MODELS), "params": {"threads": 4}},
+    )
+    assert r2.status_code == 200, r2.text
+    job2 = _wait(dpdfnet_client, r2.json()["id"])
+    assert job2["status"] == "done", job2
+    assert job2["parent_id"] == aid
+    assert job2["artifact_id"] != aid
+    chain = dpdfnet_client.get(f"/api/artifacts/{job2['artifact_id']}/chain").json()["chain"]
+    assert [a["id"] for a in chain] == [aid, job2["artifact_id"]]
+
+
+def test_ocr_job_stores_text_artifact(bina_client):
+    png = INPUTS_DIR / "ocr-test.png"
+    if not png.is_file():
+        pytest.skip("test PNG not present")
+    r = bina_client.post(
+        "/api/jobs",
+        headers=H,
+        json={
+            "engine_id": "bina",
+            "model_dir": str(BINA_MODELS),
+            "params": {"threads": 4, "reader": "reader.onnx"},
+            "inputs": [{"type": "file", "path": str(png), "mime": "image/png"}],
+        },
+    )
+    assert r.status_code == 200, r.text
+    job = _wait(bina_client, r.json()["id"])
+    assert job["status"] == "done", job
+    aid = job["artifact_id"]
+    assert aid, job
+    art = bina_client.get(f"/api/artifacts/{aid}").json()
+    assert art["kind"] == "text"
+    assert art["engine_id"] == "bina"
+    assert art["text"] == job["text"]
+    assert "این یک متن آزمایشی فارسی است." in art["text"]
+    assert len(art["meta"]["lines"]) == 3
+    content = bina_client.get(f"/api/artifacts/{aid}/content")
+    assert content.status_code == 200
+    assert content.text == job["text"]

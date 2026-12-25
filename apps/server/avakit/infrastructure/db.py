@@ -1,0 +1,83 @@
+"""SQLite database for the host (stdlib `sqlite3`): schema and migration.
+
+Schema follows PLAN §3.3 and docs/architecture.md §۸. Extra columns beyond the PLAN table
+(`job_id`, `size_bytes`, `mime`, `valid`) are additive and keep the same semantics.
+"""
+from __future__ import annotations
+
+import sqlite3
+import threading
+from pathlib import Path
+
+SCHEMA_VERSION = 1
+
+_MIGRATIONS: dict[int, list[str]] = {
+    1: [
+        """
+        CREATE TABLE IF NOT EXISTS artifacts(
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL CHECK(kind IN('audio','text','image','pdf')),
+          path TEXT,
+          text TEXT,
+          meta_json TEXT NOT NULL,
+          parent_id TEXT REFERENCES artifacts(id),
+          engine_id TEXT,
+          created_at INTEGER NOT NULL,
+          job_id TEXT,
+          size_bytes INTEGER,
+          mime TEXT,
+          valid INTEGER NOT NULL DEFAULT 1
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_artifacts_created_at ON artifacts(created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_artifacts_parent_id ON artifacts(parent_id)",
+    ],
+}
+
+
+class Database:
+    """Thread-safe wrapper around one SQLite connection (check_same_thread=False + lock)."""
+
+    def __init__(self, path: Path | str):
+        self.path = Path(path)
+        if str(self.path) != ":memory:":
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA foreign_keys=ON")
+            self._conn.execute("PRAGMA busy_timeout=5000")
+            self.migrate()
+
+    @property
+    def lock(self) -> threading.RLock:
+        return self._lock
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        return self._conn
+
+    def migrate(self) -> int:
+        cur = self._conn.execute("PRAGMA user_version")
+        version = int(cur.fetchone()[0])
+        for target in sorted(_MIGRATIONS):
+            if target <= version:
+                continue
+            with self._conn:
+                for stmt in _MIGRATIONS[target]:
+                    self._conn.execute(stmt)
+                self._conn.execute(f"PRAGMA user_version = {target}")
+            version = target
+        return version
+
+    def schema_version(self) -> int:
+        return int(self._conn.execute("PRAGMA user_version").fetchone()[0])
+
+    def close(self) -> None:
+        with self._lock:
+            try:
+                self._conn.close()
+            except sqlite3.Error:
+                pass

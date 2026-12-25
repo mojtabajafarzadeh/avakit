@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { listEngines } from './api/engines';
+import LibraryPage from './pages/LibraryPage';
 import type { EngineDescriptor, EnginesResponse } from './types/api';
 
 const SECTIONS = [
@@ -9,7 +10,20 @@ const SECTIONS = [
   { kind: 'ocr', label: 'تشخیص متن تصویر', path: '/ocr' },
 ] as const;
 
+const NAV = [
+  { path: '/', label: 'خانه' },
+  { path: '/library', label: 'کتابخانه' },
+] as const;
+
 export default function App() {
+  const path = window.location.pathname;
+  if (path === '/library' || path.startsWith('/library/')) {
+    return <LibraryPage />;
+  }
+  return <HomePage />;
+}
+
+function HomePage() {
   const [data, setData] = useState<EnginesResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,6 +38,13 @@ export default function App() {
       <header className="mb-6">
         <h1 className="text-2xl font-bold">آواکیت</h1>
         <p className="text-sm text-slate-600">استودیوی محلی و آفلاین صدا و متن</p>
+        <nav className="mt-3 flex gap-4 text-sm">
+          {NAV.map((n) => (
+            <a key={n.path} href={n.path} className="text-blue-700 underline">
+              {n.label}
+            </a>
+          ))}
+        </nav>
       </header>
 
       {error && (

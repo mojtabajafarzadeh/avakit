@@ -26,9 +26,10 @@ class FileInput(BaseModel):
 
 
 class JobInput(BaseModel):
-    type: Literal["text", "audio", "file"]
+    type: Literal["text", "audio", "file"] | None = None
     text: str | None = None
     path: str | None = None
+    artifact_id: str | None = None
     lang: str | None = None
     rate: int | None = None
     channels: int | None = None
@@ -41,3 +42,11 @@ class StartJobRequest(BaseModel):
     model_dir: str | None = None
     params: dict[str, Any] = Field(default_factory=dict)
     inputs: list[JobInput] = Field(default_factory=list)
+    parent_id: str | None = None
+
+
+class SendArtifactRequest(BaseModel):
+    engine_id: str = Field(min_length=1)
+    model_id: str | None = None
+    model_dir: str | None = None
+    params: dict[str, Any] = Field(default_factory=dict)
