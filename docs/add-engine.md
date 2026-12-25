@@ -1,0 +1,131 @@
+# افزودن هسته جدید
+
+هدف: افزودن یک هسته (STT/TTS/Denoise/OCR یا هر نوع دیگر) **فقط با یک پوشه و `engine.json`** بدون تغییر در کد host یا UI.
+
+## ۰. چه چیزی لازم است
+- یک پروسه اجرایی که Engine Protocol v1 را پیاده می‌کند (`docs/protocol.md`).
+- یک پوشه با این ساختار:
+
+```
+my-engine/
+├── engine.json      # manifest
+├── engine-my-engine.exe   # (یا هر نامی که engine.json.exec می‌گوید؛ در ویندوز .exe)
+└── (فایل‌های پشتیبانی/مدل اگر لازم است)
+```
+
+## ۱. ساخت manifest
+
+`engine.json` را با `protocol: 1` و `id` یکتا (فقط `a-z`, `0-9`, `-`) بسازید:
+
+```json
+{
+  "protocol": 1,
+  "id": "my-engine",
+  "version": "0.1.0",
+  "kind": "stt",
+  "exec": "engine-my-engine.exe",
+  "accepts": [{"type": "audio", "rate": 16000, "channels": 1}],
+  "produces": ["text"],
+  "streaming": true,
+  "languages": ["fa", "en"],
+  "models": [
+    {
+      "id": "my-model",
+      "default": true,
+      "files": [
+        {"name": "my-model.bin", "url": "https://example.com/my-model.bin", "sha256": "…", "size": 12345}
+      ],
+      "license": "GPL-3.0-or-later",
+      "commercial_use": true
+    }
+  ],
+  "params": {
+    "threads": {"type": "integer", "default": 4, "min": 1, "max": 16}
+  }
+}
+```
+
+نکات:
+- `kind` نوع صفحه/دسته UI را مشخص می‌کند: `stt` | `tts` | `denoise` | `ocr`.
+- `accepts[].type` یکی از نوع‌های Artifact است: `audio` | `text` | `image` | `pdf`. Router فهرست «ارسال به…» را از همین می‌سازد. هسته OCR فقط `image` را اعلام می‌کند؛ اگر کاربر PDF بدهد، host به صورت عمومی (بر اساس `accepts`) PDF را ۲۰۰ DPI به تصویر رندر می‌کند (بخش ۶.۳ `docs/architecture.md`).
+- `params` را UI به‌صورت خودکار به فرم تبدیل می‌کند: `type` یکی از `integer` | `number` | `string` | `boolean` | `enum`؛ برای `enum` فیلد `options`؛ برای عددی `min`/`max`.
+- مدل‌ها نباید داخل git بروند؛ فقط `url`، `sha256` و `size` در manifest ثبت می‌شوند. URL باید به commit/tag پایدار اشاره کند نه `main`.
+
+## ۲. پیاده‌سازی پروسه
+
+ساده‌ترین راه: استفاده از `engine-sdk` (Rust) که حلقه اصلی و framing را انجام می‌دهد:
+
+```rust
+use engine_sdk::{run, Engine, EngineContext, Result};
+
+struct MyEngine { /* state */ }
+
+impl Engine for MyEngine {
+    fn load(&mut self, ctx: &EngineContext) -> Result<()> {
+        // load model from ctx.model_id / ctx.model_dir / ctx.params
+        Ok(())
+    }
+    fn start(&mut self, job: JobContext) -> Result<()> { Ok(()) }
+    fn audio(&mut self, job: &JobContext, pcm: &[f32], rate: u32) -> Result<()> { Ok(()) }
+    fn end(&mut self, job: &JobContext) -> Result<()> { Ok(()) }
+    fn cancel(&mut self, job: &JobContext) -> Result<()> { Ok(()) }
+}
+
+fn main() {
+    run(MyEngine::default());
+}
+```
+
+یا مستقیماً با `crates/engine-protocol` (`read_frame`/`write_frame` و typeهای `Message`) پروتوکل را پیاده کنید. ترتیب پیام‌ها:
+1. نوشتن `hello` در stdout (`protocol: 1`, `id` و `version` برابر manifest).
+2. خواندن `load` و پاسخ `ready` (اختیاری `output_rate`).
+3. برای هر job: `start` → پیام‌های ورودی (`audio_in`/`text_in`/`file_in`) → `end` → `partial`/`progress`/`audio_out` → `result` → `done`.
+4. پاسخ به `cancel` دقیقاً با `cancelled` (نه `done`). هر job دقیقاً یک پیام پایانی دارد: `done`، `cancelled` یا `error`.
+5. پاسخ به `shutdown` یا EOF با خروج کد ۰.
+6. متن، `segments` و `lines` همیشه در payload JSON هستند: `text_in` → `{"text": "..."}`، `partial` → `{"committed": "...", "provisional": "..."}`، `result` → `{"text": "...", "segments": [...], "lines": [...], "meta": {...}}`. اگر payload نتیجه > 8MB است، آن را به چند `result` با `chunk` پیوسته از 0 و `final: true` در آخری تقسیم کنید.
+
+قواعد مهم:
+- لاگ فقط روی **stderr**؛ stdout فقط frameهای پروتکل.
+- `header_len <= 64KB` و `payload_len <= 8MB`.
+- فیلدهای ناشناخته را نادیده بگیرید.
+- `hello.id` و `hello.version` باید با manifest برابر باشند.
+
+## ۳. اجرای conformance
+
+ابزار `tools/engine-conformance` (کارت ۶) هر هسته را با spawn واقعی تست می‌کند:
+
+```
+engine-conformance --manifest path/to/my-engine/engine.json
+```
+
+تست‌های اجباری (جزئیات در `docs/protocol.md` §۱۴):
+1. **load**: هسته `hello` را با `protocol=1`, `id`, `version` درست می‌فرستد و پس از `load`، `ready` می‌دهد.
+2. **job**: `start` → input → `end` → `done` بدون خطا؛ خروجی ساختاری معتبر است.
+3. **cancel**: `start` → چند ورودی → `cancel` → دقیقاً یک `cancelled` در کمتر از ۵ ثانیه، و job بعدی پس از آن درست کار می‌کند.
+4. **ورودی خراب**: frame با JSON نامعتبر یا type ناشناخته یا payload بیش از سقف → `error` با کد مناسب، پروسه کرش نمی‌کند (یا اگر fatal است، پیام درست می‌دهد).
+5. **shutdown**: `shutdown` → خروج با کد ۰ در کمتر از ۳ ثانیه.
+6. **نتیجه بزرگ‌تر از 64KB**: JSON نتیجه بیش از 65,536 بایت باشد (مثلاً OCR چندصد خط) و کامل در payload برسد؛ header کوچک بماند؛ host متن/lines را بیت‌به‌بیت بازسازی کند.
+7. **نتیجه بزرگ‌تر از 8MB**: تقسیم به چند `result` با `chunk` پیوسته و `final: true` در آخرین قطعه؛ هر payload ≤ 8,388,608 بایت؛ host متن و آرایه‌ها را به ترتیب کامل بازسازی کند.
+8. **cancel حین streaming**: `cancel` در میانه ارسال `audio_in` و دریافت `partial`/`audio_out` → دقیقاً یک `cancelled` در کمتر از ۵ ثانیه، هیچ پیام دیگری برای همان job، و job بعدی بدون restart درست کار کند.
+9. **ارسال و دریافت هم‌زمان حجم زیاد**: host پیوسته `audio_in` می‌فرستد در حالی که هسته `audio_out`/`partial`/`progress` تولید می‌کند → بدون deadlock یا از دست رفتن frame، کل bytes ها درست منتقل شوند.
+
+`engines/echo` باید همه این تست‌ها را پاس کند و به‌عنوان مثال مرجع استفاده شود.
+
+## ۴. نصب در برنامه
+
+1. پوشه هسته را در `%APPDATA%\avakit\engines\<id>\` کپی کنید.
+2. در UI، فهرست هسته‌ها را باز کنید (Registry هنگام start یا با «Scan» پوشه را می‌خواند). هسته بدون rebuild برنامه ظاهر می‌شود.
+3. مدل‌ها را از طریق `/models` (دانلود از URL یا import از فایل) نصب کنید یا داخل پوشه هسته قرار دهید اگر manifest `url` ندارد.
+4. در صفحه بخش مربوطه، هسته و مدل را انتخاب و execute کنید.
+
+## ۵. چک‌لیست افزودن هسته دوم STT (مثال مشخص: `tinyasr-2`)
+
+اگر یک هسته STT دوم با id `tinyasr-2` بخواهیم، دقیقاً این‌ها لازم است:
+- **ایجاد شود (جدید):**
+  - `engines/tinyasr-2/engine.json` — manifest با `id: "tinyasr-2"`, `kind: "stt"`, `accepts: [{"type":"audio","rate":16000,"channels":1}]`, `models: [...]`, `params: {...}`، `exec: "engine-tinyasr-2.exe"`.
+  - `engines/tinyasr-2/Cargo.toml` و `engines/tinyasr-2/src/main.rs` (و در صورت نیاز `vendor/tinyasr` کپی‌شده).
+  - مدل‌های آن در manifest با URL/sha256/size (بدون ذخیره در git).
+- **تغییر نکند (هیچ):** هیچ فایلی در `apps/desktop/src-tauri/src/**` (presentation/application/domain/infrastructure)، هیچ فایلی در `apps/desktop/src/**` (UI)، `crates/engine-protocol`, `crates/engine-sdk` (مگر باگ در خود SDK که bugfix جداگانه و مستند شده باشد).
+- **ممکن است تغییر کند (فقط داده/config در صورت نیاز):** `tools/engine-conformance` اگر هسته نوع جدیدی از تست لازم داشته باشد؛ `docs/deps.lock.md` برای ثبت نسخه جدید.
+
+یعنی افزودن هسته STT دوم = کپی پوشه + manifest + باینری؛ host و UI خودشان هسته را از Registry می‌خوانند و در انتخابگر هسته صفحه `/stt` نمایش می‌دهند.
