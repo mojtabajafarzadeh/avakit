@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  artifactContentUrl,
+  artifactMediaUrl,
   deleteArtifact,
   getArtifact,
   getArtifactChain,
@@ -9,6 +9,7 @@ import {
   sendArtifact,
 } from '../api/artifacts';
 import { listEngines } from '../api/engines';
+import Layout from '../components/Layout';
 import type {
   ArtifactDetail,
   ArtifactKind,
@@ -213,18 +214,11 @@ export default function LibraryPage() {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
-    <div className="min-h-screen p-6" dir="rtl">
-      <header className="mb-6 flex items-baseline justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">کتابخانه</h1>
-          <p className="text-sm text-slate-600">
-            خروجی‌های ذخیره‌شده بخش‌ها؛ هر خروجی یک Artifact است که می‌توان آن را پخش، دریافت، ارسال یا حذف کرد.
-          </p>
-        </div>
-        <a href="/" className="text-sm text-blue-700 underline">
-          بازگشت به خانه
-        </a>
-      </header>
+    <Layout
+      title="کتابخانه"
+      subtitle="خروجی‌های ذخیره‌شده بخش‌ها؛ هر خروجی یک Artifact است که می‌توان آن را پخش، دریافت، ارسال یا حذف کرد."
+      currentPath="/library"
+    >
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {FILTERS.map((f) => (
@@ -306,7 +300,7 @@ export default function LibraryPage() {
                         جزئیات
                       </button>
                       <a
-                        href={artifactContentUrl(a.id, true)}
+                        href={artifactMediaUrl(a.id, true)}
                         className="rounded border border-slate-300 px-2 py-1 text-xs hover:border-slate-600"
                       >
                         دریافت
@@ -399,21 +393,21 @@ export default function LibraryPage() {
                   <audio
                     controls
                     preload="metadata"
-                    src={artifactContentUrl(detail.id)}
+                    src={artifactMediaUrl(detail.id)}
                     className="w-full"
                   />
                 </div>
               )}
               {detail.kind === 'image' && detail.valid && (
                 <img
-                  src={artifactContentUrl(detail.id)}
+                  src={artifactMediaUrl(detail.id)}
                   alt="خروجی تصویری"
                   className="max-h-80 w-full rounded border border-slate-200 object-contain"
                 />
               )}
               {detail.kind === 'pdf' && detail.valid && (
                 <a
-                  href={artifactContentUrl(detail.id)}
+                  href={artifactMediaUrl(detail.id)}
                   target="_blank"
                   rel="noreferrer"
                   className="text-sm text-blue-700 underline"
@@ -435,7 +429,7 @@ export default function LibraryPage() {
 
               <div className="flex flex-wrap gap-2">
                 <a
-                  href={artifactContentUrl(detail.id, true)}
+                  href={artifactMediaUrl(detail.id, true)}
                   className="rounded border border-slate-300 px-3 py-1 text-sm hover:border-slate-600"
                 >
                   دریافت فایل
@@ -545,6 +539,6 @@ export default function LibraryPage() {
           )}
         </section>
       </div>
-    </div>
+    </Layout>
   );
 }

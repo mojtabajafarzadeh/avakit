@@ -5,6 +5,7 @@ import {
   importModelUpload,
   listModels,
 } from '../api/models';
+import Layout from '../components/Layout';
 import type { ModelFileStatus, ModelStatus } from '../types/api';
 
 function formatBytes(n: number | null | undefined): string {
@@ -142,19 +143,11 @@ export default function ModelsPage() {
   }
 
   return (
-    <div className="min-h-screen p-6" dir="rtl">
-      <header className="mb-6 flex items-baseline justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">مدل‌ها</h1>
-          <p className="text-sm text-slate-600">
-            وضعیت مدل‌های هر هسته، دانلود با ادامه (resume) و بررسی SHA-256، و ورود از فایل محلی.
-            دانلود فقط با کلیک شما شروع می‌شود.
-          </p>
-        </div>
-        <a href="/" className="text-sm text-blue-700 underline">
-          بازگشت به خانه
-        </a>
-      </header>
+    <Layout
+      title="مدل‌ها"
+      subtitle="وضعیت مدل‌های هر هسته، دانلود با ادامه (resume) و بررسی SHA-256، و ورود از فایل محلی. دانلود فقط با کلیک شما شروع می‌شود."
+      currentPath="/models"
+    >
 
       {error && (
         <div className="mb-4 rounded border border-red-300 bg-red-50 p-3 text-red-700">
@@ -383,6 +376,6 @@ export default function ModelsPage() {
           })}
         </div>
       )}
-    </div>
+    </Layout>
   );
 }

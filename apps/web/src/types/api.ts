@@ -160,3 +160,128 @@ export interface ModelsResponse {
   engines: { id: string; kind: EngineDescriptor['kind']; version: string; languages: string[] }[];
   models: ModelStatus[];
 }
+
+export interface Upload {
+  id: string;
+  name: string;
+  path: string;
+  size: number;
+  content_type: string | null;
+  created_at: number;
+}
+
+export interface RunningEngine {
+  id: string;
+  running: boolean;
+  busy: boolean;
+  model_id: string | null;
+  model_dir: string | null;
+  pid: number | null;
+  idle_seconds: number | null;
+}
+
+export interface SettingSpec {
+  type: 'integer' | 'number' | 'string' | 'boolean';
+  min?: number;
+  max?: number;
+  default: unknown;
+}
+
+export interface SettingsSnapshot {
+  values: Record<string, unknown>;
+  schema: Record<string, SettingSpec>;
+  data_dir: string;
+  engines_dir: string;
+  models_dir: string;
+  artifacts_dir: string;
+  logs_dir: string;
+  uploads_dir: string;
+  tmp_dir: string;
+  db_path: string;
+  host: string;
+  port: number;
+  running_engines: RunningEngine[];
+  updated?: string[];
+}
+
+export interface SystemStatus {
+  running_engines: RunningEngine[];
+  jobs_active: number;
+  jobs_limit: number;
+  jobs_total: number;
+  artifacts_total: number;
+  pipelines_total: number;
+  data_dir: string;
+  pid: number;
+}
+
+export interface LogFile {
+  name: string;
+  size: number;
+  modified_at: number;
+}
+
+export interface LogsResponse {
+  dir: string;
+  files: LogFile[];
+}
+
+export interface LogContent {
+  name: string;
+  tail: number;
+  lines: string[];
+  total_lines: number;
+}
+
+export interface PipelineStep {
+  kind: EngineDescriptor['kind'];
+  engine_id: string | null;
+  model_id: string | null;
+  params: Record<string, unknown>;
+}
+
+export interface Pipeline {
+  id: string;
+  name: string;
+  preset: boolean;
+  steps: PipelineStep[];
+  created_at: number;
+  updated_at: number;
+}
+
+export interface PipelineRunStep {
+  index: number;
+  kind: EngineDescriptor['kind'];
+  engine_id: string | null;
+  model_id: string | null;
+  job_id: string | null;
+  status: string;
+  artifact_id: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  text?: string | null;
+}
+
+export interface PipelineRun {
+  run_id: string;
+  pipeline_id: string;
+  pipeline_name: string;
+  status: string;
+  steps: PipelineRunStep[];
+  job_ids: string[];
+  artifacts: string[];
+  started_at: number | null;
+  finished_at: number | null;
+  cancel: boolean;
+  current_job_id: string | null;
+  error_step: number | null;
+  error_code: string | null;
+  error_message: string | null;
+}
+
+export interface OcrLine {
+  box: [number, number, number, number];
+  text: string;
+  confidence?: number;
+  page?: number;
+}

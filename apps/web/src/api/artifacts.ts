@@ -1,4 +1,4 @@
-import { apiFetch } from './client';
+import { apiFetch, withToken } from './client';
 import type {
   ArtifactDetail,
   ArtifactSummary,
@@ -47,4 +47,9 @@ export function sendArtifact(
 
 export function artifactContentUrl(id: string, download = false): string {
   return `/api/artifacts/${encodeURIComponent(id)}/content${download ? '?download=true' : ''}`;
+}
+
+/** URL for <audio>/<img>/<iframe>/download links (carries ?token=). */
+export function artifactMediaUrl(id: string, download = false): string {
+  return withToken(artifactContentUrl(id, download));
 }

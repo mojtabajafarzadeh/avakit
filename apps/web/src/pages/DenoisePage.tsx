@@ -1,0 +1,490 @@
+// /denoise — noise removal with A/B playback (before/after), two waveforms, WAV output,
+// offline/streaming mode from the manifest and live microphone (PLAN card 12).
+import { useEffect, useState } from 'react';
+import { artifactMediaUrl } from '../api/artifacts';
+import { getJob } from '../api/jobs';
+import { uploadMediaUrl } from '../api/uploads';
+import { decodeAudioUrlToMono } from '../audio/wavPlayer';
+import Layout from '../components/Layout';
+import LibraryPicker from '../components/LibraryPicker';
+import EngineSelect from '../components/EngineSelect';
+import ParamForm from '../components/ParamForm';
+import JobStatusBar from '../components/JobStatusBar';
+import SendToMenu from '../components/SendToMenu';
+import NoEngineNotice from '../components/NoEngineNotice';
+import ModelWarning from '../components/ModelWarning';
+import Waveform from '../components/Waveform';
+import AudioPlayer from '../components/AudioPlayer';
+import { useEngines } from '../hooks/useEngines';
+import { useModels } from '../hooks/useModels';
+import { useUpload } from '../hooks/useUpload';
+import { useEngineParams } from '../hooks/useEngineParams';
+import { useEngineSelection, modelInstalledChecker } from '../hooks/useEngineSelection';
+import { useJobStream } from '../hooks/useJobStream';
+import { useTerminalJobSync } from '../hooks/useTerminalJobSync';
+import { useMicSession } from '../hooks/useMicSession';
+import { useMicSettings } from '../hooks/useMicSettings';
+import { useLiveAudio } from '../hooks/useLiveAudio';
+import { AUDIO_FILE_ACCEPT, cleanParams, engineAudioRate } from '../lib/params';
+import { formatBytes, formatDuration } from '../lib/format';
+import type { ArtifactSummary, Job } from '../types/api';
+
+type InputMode = 'file' | 'mic';
+
+function isTerminal(job: Job | null): boolean {
+  return !!job && (job.status === 'done' || job.status === 'error' || job.status === 'cancelled');
+}
+
+interface Wave {
+  key: string;
+  samples: Float32Array;
+}
+
+export default function DenoisePage() {
+  const { engines, errors } = useEngines();
+  const { models } = useModels();
+  const micSettings = useMicSettings();
+  const sel = useEngineSelection(engines, 'denoise');
+  const [params, setParams, resetParams] = useEngineParams(sel.engine);
+  const installed = modelInstalledChecker(models);
+  const targetRate = engineAudioRate(sel.engine);
+
+  const [mode, setMode] = useState<InputMode>('file');
+  const upload = useUpload();
+  const [libArtifact, setLibArtifact] = useState<ArtifactSummary | null>(null);
+  const audio = useLiveAudio();
+
+  const stream = useJobStream({ onAudio: audio.push });
+  const mic = useMicSession(() => undefined, audio.push);
+  const [micJob, setMicJob] = useState<Job | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (mic.phase !== 'recording') return;
+    const id = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, [mic.phase]);
+
+  useEffect(() => {
+    if (mic.phase !== 'closed' || mic.job || !mic.jobId) return;
+    let cancelled = false;
+    getJob(mic.jobId)
+      .then((j) => {
+        if (!cancelled) setMicJob(j);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [mic.phase, mic.job, mic.jobId]);
+
+  useTerminalJobSync(stream);
+
+  const activeJob: Job | null = mode === 'file' ? stream.job : (mic.job ?? micJob);
+  const terminal = isTerminal(activeJob);
+  const artifactId = terminal && activeJob?.status === 'done' ? activeJob.artifact_id : null;
+
+  // ---- input ("before") waveform ----
+  const beforeUrl =
+    mode === 'file'
+      ? upload.upload
+        ? uploadMediaUrl(upload.upload.id)
+        : libArtifact
+          ? artifactMediaUrl(libArtifact.id)
+          : null
+      : null;
+  const beforeKey = beforeUrl ?? '';
+  const [beforeWave, setBeforeWave] = useState<Wave | null>(null);
+
+  useEffect(() => {
+    if (!beforeUrl) return;
+    let cancelled = false;
+    decodeAudioUrlToMono(beforeUrl).then((samples) => {
+      if (!cancelled) setBeforeWave({ key: beforeUrl, samples });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [beforeUrl]);
+
+  const beforeSamples = beforeWave && beforeWave.key === beforeKey ? beforeWave.samples : null;
+  const beforeLoading = !!beforeUrl && beforeSamples === null;
+
+  // ---- output ("after") waveform: prefer the saved artifact, fall back to streamed samples ----
+  const afterKey = artifactId ? artifactMediaUrl(artifactId) : '';
+  const [afterWave, setAfterWave] = useState<Wave | null>(null);
+
+  useEffect(() => {
+    if (!afterKey) return;
+    let cancelled = false;
+    decodeAudioUrlToMono(afterKey).then((samples) => {
+      if (!cancelled) setAfterWave({ key: afterKey, samples });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [afterKey]);
+
+  // Once the artifact exists we decode its WAV; while streaming we draw the PCM received
+  // over the WebSocket (updated on every audio chunk, see `audio.receivedSamples`).
+  const liveSamples =
+    audio.receivedSamples > 0 ? audio.getSamples() : null;
+  const afterSamples =
+    artifactId !== null
+      ? afterWave && afterWave.key === afterKey
+        ? afterWave.samples
+        : null
+      : liveSamples;
+  const afterLoading = artifactId !== null && afterSamples === null;
+
+  const canStartFile =
+    !!sel.engine &&
+    !stream.starting &&
+    !upload.uploading &&
+    (upload.upload !== null || libArtifact !== null);
+
+  async function startFileJob() {
+    if (!sel.engine) return;
+    audio.reset();
+    const inputs = upload.upload
+      ? [{ type: 'audio' as const, upload_id: upload.upload.id }]
+      : libArtifact
+        ? [{ type: 'audio' as const, artifact_id: libArtifact.id }]
+        : [];
+    if (inputs.length === 0) return;
+    await audio.unlock(targetRate);
+    await stream.start({
+      engine_id: sel.engine.id,
+      model_id: sel.engine.models.length > 0 ? sel.modelId : null,
+      params: cleanParams(params),
+      inputs,
+    });
+  }
+
+  async function startMic() {
+    if (!sel.engine) return;
+    setMicJob(null);
+    await audio.unlock(targetRate);
+    await mic.start({
+      engine_id: sel.engine.id,
+      model_id: sel.engine.models.length > 0 ? sel.modelId : null,
+      params: cleanParams(params),
+      rate: micSettings.mic_sample_rate,
+      deviceLabel: micSettings.mic_device_label,
+    });
+  }
+
+  function resetAll() {
+    audio.reset();
+    stream.reset();
+    mic.reset();
+    setMicJob(null);
+    setBeforeWave(null);
+    setAfterWave(null);
+  }
+
+  const afterMediaUrl = artifactId ? artifactMediaUrl(artifactId) : null;
+  const beforeMediaUrl = beforeUrl;
+
+  return (
+    <Layout
+      title="حذف نویز (Denoise)"
+      subtitle="نویز صدای ضبط‌شده را حذف کنید و نتیجه تمیز را بشنوید، ببینید و ذخیره کنید."
+      currentPath="/denoise"
+    >
+      {Object.keys(errors).length > 0 && (
+        <div className="mb-4 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          هسته‌های نامعتبر: {Object.entries(errors).map(([k, v]) => `${k}: ${v}`).join(' | ')}
+        </div>
+      )}
+
+      <section className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
+        <h2 className="mb-3 text-base font-semibold">۱. انتخاب هسته و تنظیمات</h2>
+        {sel.engines.length === 0 ? (
+          <NoEngineNotice kindLabel="حذف نویز" />
+        ) : (
+          <>
+            <EngineSelect
+              engines={sel.engines}
+              engineId={sel.engineId}
+              modelId={sel.modelId}
+              onEngineChange={sel.setEngineId}
+              onModelChange={sel.setModelId}
+              disabled={stream.starting}
+              modelInstalled={installed}
+            />
+            <div className="mt-4">
+              <ModelWarning engine={sel.engine} modelId={sel.modelId} models={models} />
+            </div>
+            {sel.engine && (
+              <div className="mt-4">
+                <ParamForm
+                  schema={sel.engine.params}
+                  values={params}
+                  onChange={setParams}
+                  disabled={
+                    stream.starting || mic.phase === 'recording' || mic.phase === 'connecting'
+                  }
+                />
+                <button
+                  type="button"
+                  onClick={resetParams}
+                  className="mt-2 text-xs text-slate-500 underline"
+                >
+                  بازگرداندن مقدارهای پیش‌فرض
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+
+      <section className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
+        <h2 className="mb-3 text-base font-semibold">۲. ورودی</h2>
+        <div className="mb-3 flex gap-2">
+          <button
+            type="button"
+            onClick={() => setMode('file')}
+            className={`rounded px-3 py-1.5 text-sm ${
+              mode === 'file' ? 'bg-slate-800 text-white' : 'border border-slate-300 bg-white'
+            }`}
+          >
+            فایل صوتی / کتابخانه
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('mic')}
+            className={`rounded px-3 py-1.5 text-sm ${
+              mode === 'mic' ? 'bg-slate-800 text-white' : 'border border-slate-300 bg-white'
+            }`}
+          >
+            میکروفون (زنده)
+          </button>
+        </div>
+
+        {mode === 'file' ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex flex-col gap-1 text-sm">
+                <span className="text-slate-600">فایل صوتی نویزی</span>
+                <input
+                  type="file"
+                  accept={AUDIO_FILE_ACCEPT}
+                  disabled={upload.uploading || stream.starting}
+                  onChange={(e) => {
+                    setLibArtifact(null);
+                    void upload.select(e.target.files?.[0] ?? null);
+                  }}
+                  className="text-sm"
+                />
+              </label>
+              {upload.uploading && (
+                <span className="text-sm text-slate-500">در حال ارسال فایل…</span>
+              )}
+              {upload.upload && (
+                <span className="text-sm text-emerald-700">
+                  {upload.fileName} — {formatBytes(upload.upload.size)} (آماده)
+                </span>
+              )}
+              {upload.error && (
+                <span className="text-sm text-red-700">خطای ارسال فایل: {upload.error}</span>
+              )}
+            </div>
+            <LibraryPicker
+              kinds={['audio']}
+              selected={libArtifact}
+              onSelect={(a) => {
+                setLibArtifact(a);
+                if (a) upload.clear();
+              }}
+              disabled={stream.starting}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={!canStartFile}
+                onClick={() => void startFileJob()}
+                className="rounded bg-slate-800 px-4 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
+              >
+                {stream.starting ? 'در حال شروع…' : 'شروع حذف نویز'}
+              </button>
+              {(stream.job || upload.upload || libArtifact || audio.receivedSamples > 0) && (
+                <button
+                  type="button"
+                  onClick={resetAll}
+                  className="rounded border border-slate-300 px-3 py-1.5 text-sm"
+                >
+                  پاک کردن
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <p className="text-sm text-slate-600">
+              صوت میکروفون مرورگر به‌صورت زنده به هسته حذف نویز فرستاده می‌شود و خروجی تمیز هم‌زمان
+              پخش می‌شود.{' '}
+              {sel.engine?.params.mode && (
+                <>
+                  در حالت «جریان» (
+                  <span className="font-mono">mode=streaming</span>) هسته هنگام رسیدن صدا خروجی
+                  می‌دهد.
+                </>
+              )}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              {mic.phase === 'idle' || mic.phase === 'closed' ? (
+                <button
+                  type="button"
+                  disabled={!sel.engine}
+                  onClick={() => void startMic()}
+                  className="rounded bg-red-600 px-4 py-1.5 text-sm text-white hover:bg-red-500 disabled:opacity-50"
+                >
+                  شروع ضبط زنده
+                </button>
+              ) : mic.phase === 'connecting' ? (
+                <button
+                  type="button"
+                  disabled
+                  className="rounded bg-slate-400 px-4 py-1.5 text-sm text-white"
+                >
+                  در حال اتصال…
+                </button>
+              ) : mic.phase === 'recording' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={mic.stop}
+                    className="rounded bg-slate-800 px-4 py-1.5 text-sm text-white hover:bg-slate-700"
+                  >
+                    پایان ضبط
+                  </button>
+                  <button
+                    type="button"
+                    onClick={mic.cancel}
+                    className="rounded border border-red-300 px-3 py-1.5 text-sm text-red-700"
+                  >
+                    لغو
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  className="rounded bg-slate-400 px-4 py-1.5 text-sm text-white"
+                >
+                  در حال پایان پردازش…
+                </button>
+              )}
+              {mic.phase === 'recording' && mic.startedAt && (
+                <span className="flex items-center gap-2 text-sm text-red-700">
+                  <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-red-600" />
+                  در حال ضبط: {formatDuration((now - mic.startedAt) / 1000)} ·{' '}
+                  {formatBytes(mic.bytesSent)} ارسال‌شده
+                </span>
+              )}
+              {(mic.phase === 'closed' || mic.phase === 'idle') && mic.jobId && (
+                <button
+                  type="button"
+                  onClick={resetAll}
+                  className="rounded border border-slate-300 px-3 py-1.5 text-sm"
+                >
+                  پاک کردن
+                </button>
+              )}
+            </div>
+            {mic.error && (
+              <div className="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-700">
+                <div className="font-semibold">خطا: {mic.error.code}</div>
+                {mic.error.message && <div>{mic.error.message}</div>}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {(stream.job || (mode === 'file' && stream.error) || (mode === 'mic' && activeJob)) && (
+        <section className="mb-4 space-y-3">
+          {mode === 'file' && stream.error && (
+            <div className="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-700">
+              {stream.error}
+            </div>
+          )}
+          {activeJob && (
+            <JobStatusBar
+              job={activeJob}
+              cancelling={stream.cancelling}
+              onCancel={
+                mode === 'file'
+                  ? () => void stream.cancel()
+                  : mic.phase === 'recording'
+                    ? mic.cancel
+                    : undefined
+              }
+              progress={mode === 'file' ? stream.progress : mic.progress}
+            />
+          )}
+        </section>
+      )}
+
+      <section className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
+        <h2 className="mb-3 text-base font-semibold">۳. مقایسه A/B و موج صوتی</h2>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div className="space-y-2">
+            <h3 className="text-sm font-semibold text-slate-700">قبل از حذف نویز (ورودی)</h3>
+            <Waveform
+              samples={beforeSamples}
+              color="#94a3b8"
+              loading={beforeLoading}
+              label="موج ورودی"
+            />
+            {beforeMediaUrl && <AudioPlayer src={beforeMediaUrl} label="پخش ورودی اصلی (A)" />}
+            {mode === 'mic' && (
+              <p className="text-xs text-slate-500">
+                صدای خام میکروفون هنگام ضبط پخش نمی‌شود؛ پس از پایان، فقط خروجی تمیز پخش و ذخیره
+                می‌شود.
+              </p>
+            )}
+          </div>
+          <div className="space-y-2">
+            <h3 className="text-sm font-semibold text-slate-700">بعد از حذف نویز (خروجی)</h3>
+            <Waveform
+              samples={afterSamples}
+              color="#0ea5e9"
+              loading={afterLoading}
+              label="موج خروجی"
+            />
+            {afterMediaUrl ? (
+              <AudioPlayer src={afterMediaUrl} label="پخش خروجی تمیز (B)" />
+            ) : (
+              audio.receivedSamples > 0 && (
+                <p className="text-xs text-slate-500">
+                  {audio.receivedSamples.toLocaleString('en-US')} نمونه صدای تمیز دریافت و پخش شد؛
+                  پس از پایان کار فایل WAV آماده خواهد بود.
+                </p>
+              )
+            )}
+          </div>
+        </div>
+        {terminal && activeJob?.status === 'done' && artifactId && (
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <a
+              href={artifactMediaUrl(artifactId, true)}
+              className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:border-slate-600"
+            >
+              دریافت WAV
+            </a>
+            <span className="text-xs text-slate-500">
+              شناسه خروجی:{' '}
+              <span className="font-mono" dir="ltr">
+                {artifactId}
+              </span>
+            </span>
+          </div>
+        )}
+      </section>
+
+      {terminal && artifactId && <SendToMenu artifactId={artifactId} />}
+    </Layout>
+  );
+}
