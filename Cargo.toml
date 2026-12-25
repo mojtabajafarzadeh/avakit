@@ -5,6 +5,8 @@ members = [
     "crates/engine-sdk",
     "crates/fa-text",
     "engines/echo",
+    "engines/tinyasr",
+    "engines/pokka",
 ]
 exclude = [
     "spikes/stt",

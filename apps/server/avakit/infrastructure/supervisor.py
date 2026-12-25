@@ -75,7 +75,8 @@ class Supervisor:
 
     # ---- process management ----
     async def spawn(self, descriptor: EngineDescriptor) -> EngineProcess:
-        exec_path = descriptor.exec_path
+        # Resolve to an absolute path: the child runs with cwd=engine_dir.
+        exec_path = descriptor.exec_path.resolve()
         if not exec_path.is_file():
             raise EngineStartFailedError(descriptor.id, f"executable not found: {exec_path}")
         if not os.access(exec_path, os.X_OK):

@@ -1,0 +1,101 @@
+{
+  "protocol": 1,
+  "id": "pokka",
+  "version": "0.1.0",
+  "kind": "tts",
+  "exec": "engine-pokka",
+  "accepts": [{"type": "text"}],
+  "produces": ["audio"],
+  "streaming": true,
+  "languages": ["fa", "en"],
+  "models": [
+    {
+      "id": "pokka-mini-q8",
+      "name": "Pokka Mini Q8",
+      "default": true,
+      "files": [
+        {
+          "name": "model.safetensors",
+          "url": "https://huggingface.co/bgub/pokka/resolve/b446ce463298e0b45565b8885c6ab5d74b5e141e/pokka-mini-q8/model.safetensors",
+          "sha256": "a3f068aac433298ef35342c3772db2a533eccaa56708a12475f5cb92eabb4b38",
+          "size": 151480484
+        },
+        {
+          "name": "config.json",
+          "url": "https://huggingface.co/bgub/pokka/resolve/b446ce463298e0b45565b8885c6ab5d74b5e141e/pokka-mini-q8/config.json",
+          "sha256": "922dfef2404444a5af40c72bc019363ff2ef17d15fca06c633aff15bd985d3f5",
+          "size": 1687
+        },
+        {
+          "name": "tokenizer-v5.json",
+          "url": "https://huggingface.co/bgub/pokka/resolve/b446ce463298e0b45565b8885c6ab5d74b5e141e/pokka-mini-q8/tokenizer-v5.json",
+          "sha256": "631b948cc618319785a833f1d210b2d4c4278e7a2690cc0d559578e771036b46",
+          "size": 961201
+        },
+        {
+          "name": "frontend-pin.json",
+          "url": "https://huggingface.co/bgub/pokka/resolve/b446ce463298e0b45565b8885c6ab5d74b5e141e/pokka-mini-q8/frontend-pin.json",
+          "sha256": "a3079a793bba5eaf3c02d3e2b0283503d0d7a0dc83861bd37286e7e7d1cd40b1",
+          "size": 22034
+        },
+        {
+          "name": "voices/voices.json",
+          "url": "https://huggingface.co/bgub/pokka/resolve/b446ce463298e0b45565b8885c6ab5d74b5e141e/pokka-mini-q8/voices/voices.json",
+          "sha256": "59790571d77d2a0755769f8ffa9c86dd56fbc0e2f5da89b153944ced31081058",
+          "size": 19620
+        },
+        {
+          "name": "voices/presets/fa.safetensors",
+          "url": "https://huggingface.co/bgub/pokka/resolve/b446ce463298e0b45565b8885c6ab5d74b5e141e/pokka-mini-q8/voices/presets/fa.safetensors",
+          "sha256": "a833a0831d6aead58444c5a7dd1129a2ea5dec3543ac988719a14bff5df32ee4",
+          "size": 8568
+        },
+        {
+          "name": "assets/en_gb.json.gz",
+          "url": "https://huggingface.co/bgub/pokka/resolve/b446ce463298e0b45565b8885c6ab5d74b5e141e/pokka-mini-q8/assets/en_gb.json.gz",
+          "sha256": "d428710d59953a0025471750112ba8c60f2e9c355d6127cc3341d49097242a55",
+          "size": 1425942
+        },
+        {
+          "name": "assets/en_pos.bin.gz",
+          "url": "https://huggingface.co/bgub/pokka/resolve/b446ce463298e0b45565b8885c6ab5d74b5e141e/pokka-mini-q8/assets/en_pos.bin.gz",
+          "sha256": "27a7d8252ec54e0d1606bc749c2bb6ca30bd135a6b5ca90b1f0f3fdc8dd636e0",
+          "size": 1289314
+        },
+        {
+          "name": "assets/en_us.json.gz",
+          "url": "https://huggingface.co/bgub/pokka/resolve/b446ce463298e0b45565b8885c6ab5d74b5e141e/pokka-mini-q8/assets/en_us.json.gz",
+          "sha256": "321b89f9cb51f374bee52c06d29a12af8bace6319266568d37c61185163f99b0",
+          "size": 1347651
+        },
+        {
+          "name": "assets/fr_ipa.json.gz",
+          "url": "https://huggingface.co/bgub/pokka/resolve/b446ce463298e0b45565b8885c6ab5d74b5e141e/pokka-mini-q8/assets/fr_ipa.json.gz",
+          "sha256": "48d90776a0cbcf27e947a4a48f24c73117ae3a2aba37d53ea1568740a9e3dae9",
+          "size": 1087353
+        },
+        {
+          "name": "assets/ru_stress.json.gz",
+          "url": "https://huggingface.co/bgub/pokka/resolve/b446ce463298e0b45565b8885c6ab5d74b5e141e/pokka-mini-q8/assets/ru_stress.json.gz",
+          "sha256": "c90d5eb5144d828b1ba92b423ead39d18c765eef3060e3345f5afb5688539901",
+          "size": 2319790
+        },
+        {
+          "name": "assets/zh_phrases.json.gz",
+          "url": "https://huggingface.co/bgub/pokka/resolve/b446ce463298e0b45565b8885c6ab5d74b5e141e/pokka-mini-q8/assets/zh_phrases.json.gz",
+          "sha256": "b96fcd897a3e9c58260b51afbac017f6c9994fb1e1851205fc45f6a199a97837",
+          "size": 1803247
+        }
+      ],
+      "license": "Apache-2.0 (pokka; Mimi CC-BY-4.0; Persian voice Mana-TTS CC0-1.0)",
+      "commercial_use": true
+    }
+  ],
+  "params": {
+    "threads": {"type": "integer", "default": 4, "min": 1, "max": 16},
+    "language": {"type": "enum", "default": "fa", "options": ["fa", "en"]},
+    "voice": {"type": "string", "default": "fa"},
+    "temp": {"type": "number", "default": 0.25, "min": 0.0, "max": 1.5},
+    "seed": {"type": "integer", "default": 470, "min": 0, "max": 4294967295}
+  }
+}

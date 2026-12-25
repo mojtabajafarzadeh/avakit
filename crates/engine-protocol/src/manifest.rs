@@ -86,6 +86,22 @@ pub struct EngineParam {
     pub description: Option<String>,
 }
 
+/// True for a non-empty relative path using `/` separators with no `.`, `..`, `\\`, `:` or
+/// control characters (model file names may contain subdirectories such as `voices/voices.json`).
+pub fn is_safe_relative_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > 512 {
+        return false;
+    }
+    if name.starts_with('/')
+        || name.contains('\\')
+        || name.contains(':')
+        || name.chars().any(|c| (c as u32) < 0x20)
+    {
+        return false;
+    }
+    name.split('/').all(|p| !matches!(p, "" | "." | ".."))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ManifestError {
     #[error("invalid JSON: {0}")]
@@ -141,11 +157,7 @@ impl EngineManifest {
                 return Err(ManifestError::Invalid("model with empty id".into()));
             }
             for f in &m.files {
-                if f.name.is_empty()
-                    || f.name.contains('/')
-                    || f.name.contains('\\')
-                    || f.name == ".."
-                {
+                if !is_safe_relative_name(&f.name) {
                     return Err(ManifestError::Invalid(format!(
                         "bad model file name `{}`",
                         f.name

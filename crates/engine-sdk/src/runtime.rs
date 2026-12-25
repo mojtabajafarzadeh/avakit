@@ -242,6 +242,23 @@ fn clear_cancel(shared: &RuntimeShared) {
         .unwrap_or_else(|e| e.into_inner()) = None;
 }
 
+fn close_cancelled<E: Engine>(
+    engine: &mut E,
+    ctx: &JobContext,
+    shared: &RuntimeShared,
+    cancelled_job: &mut Option<String>,
+) {
+    let _ = engine.cancel(ctx);
+    send(
+        &shared.out,
+        Message::Cancelled {
+            job_id: ctx.job_id.clone(),
+        },
+    );
+    *cancelled_job = Some(ctx.job_id.clone());
+    clear_cancel(shared);
+}
+
 fn run_inference<E: Engine>(
     engine: &mut E,
     in_rx: &crate::channel::Receiver<Input>,
@@ -295,14 +312,7 @@ fn run_inference<E: Engine>(
                 if let Some(ctx) = job.take() {
                     if job_id.is_empty() || ctx.job_id == job_id {
                         ctx.mark_cancelled();
-                        send(
-                            &shared.out,
-                            Message::Cancelled {
-                                job_id: ctx.job_id.clone(),
-                            },
-                        );
-                        cancelled_job = Some(ctx.job_id.clone());
-                        clear_cancel(shared);
+                        close_cancelled(engine, &ctx, shared, &mut cancelled_job);
                     } else {
                         log(
                             "engine",
@@ -391,14 +401,7 @@ fn run_inference<E: Engine>(
                 match engine.start(&ctx, &params) {
                     Ok(()) => {
                         if ctx.is_cancelled() {
-                            send(
-                                &shared.out,
-                                Message::Cancelled {
-                                    job_id: ctx.job_id.clone(),
-                                },
-                            );
-                            cancelled_job = Some(ctx.job_id.clone());
-                            clear_cancel(shared);
+                            close_cancelled(engine, &ctx, shared, &mut cancelled_job);
                         } else {
                             job = Some(ctx);
                         }
@@ -406,13 +409,7 @@ fn run_inference<E: Engine>(
                     Err(err) => {
                         if ctx.is_cancelled() {
                             // Cancellation takes precedence over a callback error.
-                            send(
-                                &shared.out,
-                                Message::Cancelled {
-                                    job_id: ctx.job_id.clone(),
-                                },
-                            );
-                            clear_cancel(shared);
+                            close_cancelled(engine, &ctx, shared, &mut cancelled_job);
                         } else {
                             let fatal = err.fatal;
                             emit_callback_error(&shared.out, Some(&ctx.job_id), err);
@@ -500,14 +497,7 @@ fn run_inference<E: Engine>(
                 // was running, emit exactly one `cancelled` and ignore the callback's result
                 // (docs/protocol.md §4/§5.2).
                 if ctx.is_cancelled() {
-                    send(
-                        &shared.out,
-                        Message::Cancelled {
-                            job_id: ctx.job_id.clone(),
-                        },
-                    );
-                    cancelled_job = Some(ctx.job_id.clone());
-                    clear_cancel(shared);
+                    close_cancelled(engine, &ctx, shared, &mut cancelled_job);
                     job = None;
                     continue;
                 }

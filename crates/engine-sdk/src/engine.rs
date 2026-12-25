@@ -224,6 +224,12 @@ pub trait Engine: Send {
 
     /// Called for `end`. Implementations emit `result` frames via `job` before returning.
     fn end(&mut self, job: &JobContext) -> Result<()>;
+
+    /// Called when a job is cancelled, just before the runtime emits the single `cancelled`
+    /// terminal message. Engines may release per-job resources here. Optional; default no-op.
+    fn cancel(&mut self, _job: &JobContext) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// Shared state used by the runtime.

@@ -14,6 +14,16 @@ VALID_ACCEPTS = ("audio", "text", "image", "pdf")
 VALID_PARAM_TYPES = ("integer", "number", "string", "boolean", "enum")
 
 
+def is_safe_relative_name(name: object) -> bool:
+    """True for a non-empty relative path using `/` separators with no `..`, `.` or drive/backslash."""
+    if not isinstance(name, str) or not name or len(name) > 512:
+        return False
+    if name.startswith("/") or "\\" in name or ":" in name or any(ord(c) < 32 for c in name):
+        return False
+    parts = name.split("/")
+    return all(p not in ("", ".", "..") for p in parts)
+
+
 @dataclass(frozen=True)
 class ModelFile:
     name: str
@@ -28,7 +38,7 @@ class ModelFile:
         if not isinstance(d, dict):
             raise InvalidModelError("model file entry must be an object")
         name = d.get("name")
-        if not isinstance(name, str) or not name or "/" in name or "\\" in name or name in (".", ".."):
+        if not is_safe_relative_name(name):
             raise InvalidModelError(f"invalid model file name: {name!r}")
         size = d.get("size")
         if size is not None and (not isinstance(size, int) or isinstance(size, bool) or size < 0):
