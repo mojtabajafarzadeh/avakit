@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/engine-protocol",
     "crates/engine-sdk",
+    "crates/fa-text",
     "engines/echo",
 ]
 exclude = [
