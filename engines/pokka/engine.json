@@ -4,10 +4,25 @@
   "version": "0.1.0",
   "kind": "tts",
   "exec": "engine-pokka",
-  "accepts": [{"type": "text"}],
-  "produces": ["audio"],
+  "accepts": [
+    {
+      "type": "text"
+    },
+    {
+      "type": "audio",
+      "rate": 24000,
+      "channels": 1,
+      "optional": true
+    }
+  ],
+  "produces": [
+    "audio"
+  ],
   "streaming": true,
-  "languages": ["fa", "en"],
+  "languages": [
+    "fa",
+    "en"
+  ],
   "models": [
     {
       "id": "pokka-mini-q8",
@@ -92,10 +107,45 @@
     }
   ],
   "params": {
-    "threads": {"type": "integer", "default": 4, "min": 1, "max": 16},
-    "language": {"type": "enum", "default": "fa", "options": ["fa", "en"]},
-    "voice": {"type": "string", "default": "fa"},
-    "temp": {"type": "number", "default": 0.25, "min": 0.0, "max": 1.5},
-    "seed": {"type": "integer", "default": 470, "min": 0, "max": 4294967295}
+    "threads": {
+      "type": "integer",
+      "default": 4,
+      "min": 1,
+      "max": 16
+    },
+    "language": {
+      "type": "enum",
+      "default": "fa",
+      "options": [
+        "fa",
+        "en"
+      ]
+    },
+    "voice": {
+      "type": "string",
+      "default": "fa"
+    },
+    "voice_clone": {
+      "type": "boolean",
+      "default": false,
+      "description": "clone the voice from an audio reference clip (24 kHz mono, up to 5 seconds) instead of using the preset `voice`"
+    },
+    "voice_consent": {
+      "type": "boolean",
+      "default": false,
+      "description": "I have permission from the speaker of the voice reference (required when voice_clone=true)"
+    },
+    "temp": {
+      "type": "number",
+      "default": 0.25,
+      "min": 0.0,
+      "max": 1.5
+    },
+    "seed": {
+      "type": "integer",
+      "default": 470,
+      "min": 0,
+      "max": 4294967295
+    }
   }
 }

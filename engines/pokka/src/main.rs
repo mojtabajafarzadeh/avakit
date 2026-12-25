@@ -5,7 +5,8 @@
 //! `frontend-pin.json`, `assets/` and `voices/`. If `model_dir` itself is not a bundle, the
 //! engine looks for `<model_dir>/<model_id>`.
 //!
-//! Input: `text_in` payloads (concatenated in order).
+//! Input: `text_in` payloads (concatenated in order) and, for voice cloning, `audio_in` frames
+//! of a short 24 kHz mono reference clip (`params.voice_clone` + `params.voice_consent`).
 //! Output: `audio_out` frames (24 kHz mono f32 LE, chunked by pokka), then one `result` with
 //! `text` and `meta.sample_rate = 24000`.
 //!
@@ -21,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use engine_sdk::engine::Result as EngineResult;
 use engine_sdk::{Engine, EngineContext, EngineError, JobContext, run};
+use pokka_core::mimi::MimiEncoder;
 use pokka_core::{GenParams, PokkaFrontend, PokkaModel};
 use serde_json::{Value, json};
 
@@ -29,6 +31,8 @@ const ENGINE_VERSION: &str = "0.1.0";
 const OUTPUT_RATE: u32 = 24_000;
 const DEFAULT_THREADS: usize = 4;
 const MAX_THREADS: usize = 16;
+/// Reference clip limit (pokka/inference/tts.py: max_seconds = 5.0; one frame = 1920 samples).
+const MAX_REFERENCE_SAMPLES: usize = 5 * 24_000;
 
 struct PokkaEngine {
     model: Option<PokkaModel>,
@@ -40,6 +44,9 @@ struct PokkaEngine {
     voice: String,
     params: GenParams,
     normalize: bool,
+    voice_clone: bool,
+    reference: Vec<f32>,
+    mimi: Option<MimiEncoder>,
 }
 
 impl Default for PokkaEngine {
@@ -54,6 +61,9 @@ impl Default for PokkaEngine {
             voice: "fa".into(),
             params: GenParams::default(),
             normalize: true,
+            voice_clone: false,
+            reference: Vec::new(),
+            mimi: None,
         }
     }
 }
@@ -163,6 +173,22 @@ impl Engine for PokkaEngine {
             .get("normalize")
             .and_then(Value::as_bool)
             .unwrap_or(true);
+        let voice_clone = params
+            .get("voice_clone")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let voice_consent = params
+            .get("voice_consent")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if voice_clone && !voice_consent {
+            return Err(EngineError::new(
+                "invalid_input",
+                "voice cloning requires params.voice_consent=true (permission from the speaker)",
+            ));
+        }
+        self.voice_clone = voice_clone;
+        self.reference.clear();
         self.lang = lang;
         self.voice = voice;
         self.params = gp;
@@ -172,15 +198,39 @@ impl Engine for PokkaEngine {
 
     fn audio(
         &mut self,
-        _job: &JobContext,
-        _pcm: &[f32],
-        _rate: u32,
-        _channels: u32,
+        job: &JobContext,
+        pcm: &[f32],
+        rate: u32,
+        channels: u32,
     ) -> EngineResult<()> {
-        Err(EngineError::new(
-            "invalid_input",
-            "pokka engine accepts text input only",
-        ))
+        if !self.voice_clone {
+            return Err(EngineError::new(
+                "invalid_input",
+                "audio input is only used as a voice reference when params.voice_clone=true",
+            ));
+        }
+        if channels != 1 {
+            return Err(EngineError::new(
+                "invalid_input",
+                format!("voice reference must be mono, got {channels} channels"),
+            ));
+        }
+        if rate != OUTPUT_RATE {
+            return Err(EngineError::new(
+                "invalid_input",
+                format!("voice reference must be {OUTPUT_RATE} Hz, got {rate} Hz"),
+            ));
+        }
+        // Keep at most 5 seconds (the reference implementation truncates to max_seconds).
+        if self.reference.len() < MAX_REFERENCE_SAMPLES {
+            let remaining = MAX_REFERENCE_SAMPLES - self.reference.len();
+            self.reference
+                .extend_from_slice(&pcm[..pcm.len().min(remaining)]);
+        }
+        if job.is_cancelled() {
+            return Ok(());
+        }
+        Ok(())
     }
 
     fn text(&mut self, job: &JobContext, _lang: Option<&str>, text: &str) -> EngineResult<()> {
@@ -194,7 +244,7 @@ impl Engine for PokkaEngine {
     fn file(&mut self, _job: &JobContext, _path: &str, _mime: Option<&str>) -> EngineResult<()> {
         Err(EngineError::new(
             "invalid_input",
-            "pokka engine accepts text input only",
+            "pokka engine accepts text input or audio (voice reference) input only",
         ))
     }
 
@@ -221,13 +271,48 @@ impl Engine for PokkaEngine {
                 "text produced no tokens after normalization",
             ));
         }
-        let (voice_frames, voice_latents) =
-            model.resolve_voice(&self.voice, None).map_err(|e| {
+        // Voice source: either a cloned voice encoded from the reference clip (MimiEncoder ->
+        // one 32-dim latent per 80 ms frame) or a bundled preset resolved by id/language.
+        let cloned: Option<(usize, Vec<f32>)> = if self.voice_clone {
+            if self.reference.is_empty() {
+                return Err(EngineError::new(
+                    "invalid_input",
+                    "voice_clone=true requires a 24 kHz mono audio reference clip",
+                ));
+            }
+            if self.mimi.is_none() {
+                let encoder = MimiEncoder::from_file(self.bundle_dir.join("model.safetensors"))
+                    .map_err(|e| {
+                        EngineError::new(
+                            "model_load_failed",
+                            format!("could not load Mimi encoder: {e}"),
+                        )
+                    })?;
+                self.mimi = Some(encoder);
+            }
+            let encoder = self.mimi.as_ref().expect("mimi encoder was just loaded");
+            let latents = encoder.encode(&self.reference).map_err(|e| {
+                EngineError::new("invalid_input", format!("voice reference rejected: {e}"))
+            })?;
+            if latents.is_empty() || latents.len() % 32 != 0 {
+                return Err(EngineError::new(
+                    "model_load_failed",
+                    "Mimi encoder returned an invalid latent shape",
+                ));
+            }
+            Some((latents.len() / 32, latents))
+        } else {
+            None
+        };
+        let (voice_frames, voice_latents): (usize, &[f32]) = match &cloned {
+            Some((frames, latents)) => (*frames, latents.as_slice()),
+            None => model.resolve_voice(&self.voice, None).map_err(|e| {
                 EngineError::new(
                     "invalid_model",
                     format!("voice `{}` not available: {e}", self.voice),
                 )
-            })?;
+            })?,
+        };
 
         let mut samples_total: usize = 0;
         let mut stop = false;
@@ -265,7 +350,10 @@ impl Engine for PokkaEngine {
             "meta": {
                 "sample_rate": OUTPUT_RATE,
                 "language": self.lang,
-                "voice": self.voice,
+                "voice": if self.voice_clone { "clone" } else { self.voice.as_str() },
+                "voice_clone": self.voice_clone,
+                "voice_frames": voice_frames,
+                "reference_samples": self.reference.len(),
                 "samples": samples_total,
                 "threads": self.threads,
                 "bundle": self.bundle_dir.display().to_string(),

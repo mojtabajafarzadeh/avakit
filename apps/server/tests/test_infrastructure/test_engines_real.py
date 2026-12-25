@@ -68,6 +68,19 @@ def _short_audio_raw(tmp_path: Path, seconds: float = 5.0) -> list[float]:
     return list(struct.unpack(f"<{len(raw) // 4}f", raw))
 
 
+def _short_audio_raw_at(tmp_path: Path, rate: int, seconds: float = 5.0) -> list[float]:
+    """Decode the first `seconds` of the test WAV to mono f32 at `rate` with ffmpeg."""
+    out = tmp_path / f"clip-{rate}.raw"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error", "-i", str(TEST_WAV), "-t", str(seconds),
+            "-ac", "1", "-ar", str(rate), "-f", "f32le", str(out),
+        ],
+        check=True,
+    )
+    raw = out.read_bytes()
+    return list(struct.unpack(f"<{len(raw) // 4}f", raw))
+
 def _thread_names(pid: int) -> list[str]:
     names = []
     for task in Path(f"/proc/{pid}/task").iterdir():
@@ -349,4 +362,65 @@ def test_pokka_engine_cancel_during_synthesis(tmp_path, pokka_binary):
     ep, res, r2 = asyncio.run(go())
     assert res["status"] == "cancelled", (res["status"], res["error_code"], res["error_message"])
     assert r2["status"] == "done"
+    assert ep.proc.returncode == 0
+
+
+def test_pokka_voice_cloning_from_wav_reference(tmp_path, pokka_binary):
+    """Voice cloning (PLAN card 13): a 24 kHz mono reference clip is encoded by MimiEncoder
+    inside the engine into voice latents and used instead of the preset voice."""
+    desc = _make_engine_dir(tmp_path, "pokka", pokka_binary)
+    sup = Supervisor(log_dir=tmp_path / "logs", load_timeout=60)
+    ref = _short_audio_raw_at(tmp_path, 24000, 3.0)
+
+    async def go():
+        ep = await sup.load(desc, "pokka-mini-q8", str(POKKA_BUNDLE), {"threads": 4})
+        chunks = []
+        res = await sup.run_job(
+            ep,
+            "job-clone-1",
+            {"language": "fa", "voice_clone": True, "voice_consent": True},
+            [
+                {"type": "audio", "samples": ref, "rate": 24000, "channels": 1},
+                {"type": "text", "text": "سلام، این یک آزمایش صدای کپی‌شده است."},
+            ],
+            on_audio_out=lambda s, rate: chunks.append((len(s), rate)),
+        )
+        await sup.shutdown("pokka")
+        return ep, res, chunks
+
+    ep, res, chunks = asyncio.run(go())
+    assert res["status"] == "done", (res["error_code"], res["error_message"])
+    meta = res["result"]["meta"]
+    assert meta["voice_clone"] is True
+    assert meta["voice"] == "clone"
+    assert meta["reference_samples"] == len(ref)
+    assert 1 <= meta["voice_frames"] <= 38  # 3 s / 80 ms = 37.5 -> 38 frames at most
+    assert res["result"]["meta"]["samples"] == sum(n for n, _ in chunks) > 0
+    assert all(rate == 24000 for _, rate in chunks)
+    assert ep.proc.returncode == 0
+
+
+def test_pokka_voice_cloning_requires_consent(tmp_path, pokka_binary):
+    desc = _make_engine_dir(tmp_path, "pokka", pokka_binary)
+    sup = Supervisor(log_dir=tmp_path / "logs", load_timeout=60)
+    ref = _short_audio_raw_at(tmp_path, 24000, 1.0)
+
+    async def go():
+        ep = await sup.load(desc, "pokka-mini-q8", str(POKKA_BUNDLE), {"threads": 4})
+        res = await sup.run_job(
+            ep,
+            "job-clone-2",
+            {"language": "fa", "voice_clone": True},
+            [
+                {"type": "audio", "samples": ref, "rate": 24000, "channels": 1},
+                {"type": "text", "text": "سلام."},
+            ],
+        )
+        await sup.shutdown("pokka")
+        return ep, res
+
+    ep, res = asyncio.run(go())
+    assert res["status"] == "error"
+    assert res["error_code"] == "invalid_input"
+    assert "voice_consent" in res["error_message"]
     assert ep.proc.returncode == 0

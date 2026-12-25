@@ -207,15 +207,38 @@ def audio_target_rate(descriptor: EngineDescriptor) -> int:
 def accepts_types(descriptor: EngineDescriptor) -> set[str]:
     return set(descriptor.manifest.accept_types())
 
+def accepts_audio_reference(descriptor: EngineDescriptor) -> tuple[bool, int]:
+    """True when the manifest declares an OPTIONAL audio input (e.g. a voice reference for TTS).
 
-def validate_file_input(path: Path, accepted: set[str]) -> None:
+    Optional inputs are `accepts` entries with `"optional": true`. They never make an engine a
+    target for audio artifacts and never turn an engine without text input into an audio engine;
+    they only allow a job to carry an audio input when the request sets the engine's own params
+    (e.g. pokka `voice_clone`). Returns (is_optional, rate).
+    """
+    for a in descriptor.manifest.accepts:
+        if isinstance(a, dict) and a.get("type") == "audio" and a.get("optional") is True:
+            return True, int(a.get("rate") or 16000)
+    return False, 16000
+
+def required_accept_types(descriptor: EngineDescriptor) -> set[str]:
+    """Accepted input types excluding optional inputs."""
+    types: set[str] = set()
+    for a in descriptor.manifest.accepts:
+        if isinstance(a, dict) and a.get("type") and not a.get("optional"):
+            types.add(str(a["type"]))
+    return types
+
+
+def validate_file_input(
+    path: Path, accepted: set[str], allow_optional_audio: bool = False
+) -> None:
     if not path.is_file():
         raise DomainError(ErrorCode.INVALID_INPUT, f"file not found: {path}")
     if path.stat().st_size == 0:
         raise DomainError(ErrorCode.INVALID_INPUT, f"file is empty: {path}")
     ext = path.suffix.lower().lstrip(".")
     if ext in SUPPORTED_AUDIO_EXT:
-        if "audio" not in accepted:
+        if "audio" not in accepted and not allow_optional_audio:
             raise DomainError(
                 ErrorCode.INVALID_INPUT,
                 f"engine does not accept audio (file {path.name})",
@@ -394,6 +417,8 @@ async def prepare_single_inputs(
 ) -> list[dict[str, Any]]:
     """Prepare inputs for one engine job (PDF expansion is handled by the caller)."""
     accepted = accepts_types(descriptor)
+    required = required_accept_types(descriptor)
+    has_optional_audio, optional_audio_rate = accepts_audio_reference(descriptor)
     prepared: list[dict[str, Any]] = []
     for item in inputs:
         item = await _resolve_artifact_input(state, item)
@@ -401,7 +426,7 @@ async def prepare_single_inputs(
         if t == "text":
             prepared.append({"type": "text", "text": item.get("text", ""), "lang": item.get("lang")})
         elif t == "live":
-            if "audio" not in accepted:
+            if "audio" not in required:
                 raise DomainError(
                     ErrorCode.INVALID_INPUT, "engine does not accept audio (live microphone input)"
                 )
@@ -409,18 +434,25 @@ async def prepare_single_inputs(
             prepared.append({"type": "live", "queue": item["queue"], "rate": rate})
         elif t == "audio":
             path = Path(item.get("path", ""))
-            validate_file_input(path, accepted)
-            rate = audio_target_rate(descriptor)
+            optional_ref = has_optional_audio and "audio" not in required
+            validate_file_input(path, accepted, allow_optional_audio=optional_ref)
+            # An optional audio input (e.g. a TTS voice reference) is decoded at its own
+            # declared rate; engines that accept audio normally use the manifest rate.
+            rate = optional_audio_rate if optional_ref else audio_target_rate(descriptor)
             max_seconds = float(
                 state.settings_store.get("max_audio_seconds") or state.settings.max_audio_seconds
             )
+            if optional_ref:
+                # Reference clips are capped at 5 seconds (PLAN card 13); longer files are
+                # rejected rather than silently truncated.
+                max_seconds = min(max_seconds, 5.0)
             samples = await decode_audio_to_f32(
                 path, rate, int(item.get("channels") or 1), max_seconds=max_seconds
             )
             prepared.append({"type": "audio", "samples": samples, "rate": rate, "channels": 1})
         elif t == "file":
             path = Path(item.get("path", ""))
-            validate_file_input(path, accepted)
+            validate_file_input(path, required)
             prepared.append({"type": "file", "path": str(path), "mime": item.get("mime")})
         else:
             raise DomainError(ErrorCode.INVALID_INPUT, f"unknown input type `{t}`")
@@ -473,7 +505,7 @@ async def run_job_task(
             job.params = effective_params(descriptor, job.params)
             resolved_model_dir = resolve_model_dir(state, descriptor, model_id, model_dir)
             cancel_event = state.job_cancel.setdefault(job.id, asyncio.Event())
-            accepted = accepts_types(descriptor)
+            accepted = required_accept_types(descriptor)
             inputs = [await _resolve_artifact_input(state, i) for i in inputs]
 
             # ---- expand PDF inputs when the engine accepts image but not pdf (§6.3) ----
@@ -699,7 +731,7 @@ def artifact_accepts_target(descriptor: EngineDescriptor, artifact: Artifact) ->
     - image -> engine accepts image
     - pdf -> engine accepts pdf, or accepts image (host renders pages at 200 DPI, §6.3)
     """
-    accepted = accepts_types(descriptor)
+    accepted = required_accept_types(descriptor)
     if artifact.kind == ArtifactKind.TEXT:
         return "text" in accepted
     if artifact.kind == ArtifactKind.AUDIO:

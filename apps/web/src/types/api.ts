@@ -28,7 +28,7 @@ export interface EngineDescriptor {
   version: string;
   kind: 'stt' | 'tts' | 'denoise' | 'ocr';
   exec: string;
-  accepts: { type: string; rate?: number; channels?: number }[];
+  accepts: { type: string; rate?: number; channels?: number; optional?: boolean }[];
   produces: string[];
   streaming: boolean;
   languages: string[];

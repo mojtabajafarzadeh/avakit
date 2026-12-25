@@ -18,7 +18,8 @@ import { useEngineSelection, modelInstalledChecker } from '../hooks/useEngineSel
 import { useJobStream } from '../hooks/useJobStream';
 import { useTerminalJobSync } from '../hooks/useTerminalJobSync';
 import { useLiveAudio } from '../hooks/useLiveAudio';
-import { cleanParams } from '../lib/params';
+import { useUpload } from '../hooks/useUpload';
+import { AUDIO_FILE_ACCEPT, cleanParams } from '../lib/params';
 import { copyText } from '../lib/download';
 import { formatBytes } from '../lib/format';
 import type { ArtifactSummary, Job } from '../types/api';
@@ -43,6 +44,8 @@ export default function TtsPage() {
   const [text, setText] = useState(SAMPLE_SENTENCES[0]);
   const [libArtifact, setLibArtifact] = useState<ArtifactSummary | null>(null);
   const [copied, setCopied] = useState(false);
+  const upload = useUpload();
+  const [refArtifact, setRefArtifact] = useState<ArtifactSummary | null>(null);
   const audio = useLiveAudio();
   const stream = useJobStream({ onAudio: audio.push });
   const streamJob = stream.job;
@@ -52,17 +55,39 @@ export default function TtsPage() {
 
   const artifactId =
     streamTerminal && streamJob?.status === 'done' ? streamJob.artifact_id : null;
+  // Voice cloning is declared by the engine manifest: an optional audio input plus the
+  // engine's own params (`voice_clone`, `voice_consent`). No engine-specific logic here.
+  const hasOptionalAudioRef = !!sel.engine?.accepts.some(
+    (a) => a.type === 'audio' && a.optional === true,
+  );
+  const voiceClone = hasOptionalAudioRef && Boolean(params.voice_clone);
+  const voiceConsent = Boolean(params.voice_consent);
+  const refReady = !voiceClone || upload.upload !== null || refArtifact !== null;
   const canStart =
-    !!sel.engine && !stream.starting && (text.trim().length > 0 || libArtifact !== null);
+    !!sel.engine &&
+    !stream.starting &&
+    (text.trim().length > 0 || libArtifact !== null) &&
+    refReady &&
+    (!voiceClone || voiceConsent);
 
   async function startTts() {
     if (!sel.engine) return;
     audio.reset();
     // Unlock Web Audio inside the click handler so streamed chunks play immediately.
     await audio.unlock(24000);
-    const inputs = libArtifact
-      ? [{ type: 'text' as const, artifact_id: libArtifact.id }]
-      : [{ type: 'text' as const, text, lang: String(params.language ?? 'fa') }];
+    const inputs = [];
+    if (voiceClone) {
+      if (upload.upload) {
+        inputs.push({ type: 'audio' as const, upload_id: upload.upload.id });
+      } else if (refArtifact) {
+        inputs.push({ type: 'audio' as const, artifact_id: refArtifact.id });
+      }
+    }
+    if (libArtifact) {
+      inputs.push({ type: 'text' as const, artifact_id: libArtifact.id });
+    } else {
+      inputs.push({ type: 'text' as const, text, lang: String(params.language ?? 'fa') });
+    }
     await stream.start({
       engine_id: sel.engine.id,
       model_id: sel.engine.models.length > 0 ? sel.modelId : null,
@@ -155,6 +180,66 @@ export default function TtsPage() {
             </button>
           ))}
         </div>
+        {hasOptionalAudioRef && (
+          <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <h3 className="mb-1 text-sm font-semibold">کپی صدا (اختیاری)</h3>
+            <p className="mb-2 text-xs text-slate-600">
+              اگر «کپی صدا» را در تنظیمات بالا فعال کنید، صدای شما از یک کلیپ کوتاه صوتی (حداکثر ۵ ثانیه)
+              به‌جای صدای آماده (preset) استفاده می‌شود و تیک «اجازه صاحب صدا را دارم» الزامی است.
+            </p>
+            {voiceClone ? (
+              <div className="space-y-3">
+                <label className="flex flex-col gap-1 text-sm">
+                  <span className="text-slate-600">فایل صوتی مرجع (WAV، MP3، OGG، FLAC، M4A، …)</span>
+                  <input
+                    type="file"
+                    accept={AUDIO_FILE_ACCEPT}
+                    disabled={upload.uploading || stream.starting}
+                    onChange={(e) => {
+                      setRefArtifact(null);
+                      void upload.select(e.target.files?.[0] ?? null);
+                    }}
+                    className="text-sm"
+                  />
+                </label>
+                {upload.uploading && (
+                  <span className="text-sm text-slate-500">در حال ارسال فایل مرجع…</span>
+                )}
+                {upload.upload && (
+                  <span className="text-sm text-emerald-700">
+                    {upload.fileName} — {formatBytes(upload.upload.size)} (آماده)
+                  </span>
+                )}
+                {upload.error && (
+                  <span className="text-sm text-red-700">خطای ارسال فایل: {upload.error}</span>
+                )}
+                <LibraryPicker
+                  kinds={['audio']}
+                  selected={refArtifact}
+                  onSelect={(a) => {
+                    setRefArtifact(a);
+                    if (a) upload.clear();
+                  }}
+                  disabled={stream.starting}
+                />
+                {!voiceConsent && (
+                  <div className="rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
+                    برای فعال‌سازی کپی صدا باید تیک «اجازه صاحب صدا را دارم» (voice_consent) را بزنید.
+                  </div>
+                )}
+                {voiceConsent && !refReady && (
+                  <div className="rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
+                    یک فایل صوتی مرجع از بالا یا از کتابخانه انتخاب کنید.
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500">
+                برای فعال‌سازی، پارامتر «کپی صدا (voice cloning) از فایل صوتی» را در بخش تنظیمات هسته روشن کنید.
+              </p>
+            )}
+          </div>
+        )}
         <div className="mt-3">
           <LibraryPicker
             kinds={['text']}

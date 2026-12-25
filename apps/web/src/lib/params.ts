@@ -52,6 +52,8 @@ export function paramLabel(key: string, schema: ParamSchema): string {
     beam: 'beam',
     language: 'زبان',
     voice: 'صدا',
+    voice_clone: 'کپی صدا (voice cloning) از فایل صوتی',
+    voice_consent: 'اجازه صاحب صدا را دارم',
     temp: 'دمای نمونه‌گیری (temp)',
     seed: 'seed',
     mode: 'حالت',
