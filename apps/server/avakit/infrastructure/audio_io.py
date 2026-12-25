@@ -47,6 +47,36 @@ def ffmpeg_available() -> bool:
     return shutil.which("ffmpeg") is not None
 
 
+def wav_pcm16_chunks(samples: list[float], rate: int, channels: int = 1) -> list[bytes]:
+    """One 16-bit PCM WAV clip per call is not possible with a streaming header; returns
+    the raw 16-bit PCM payload (little-endian) for `samples`."""
+    clipped = [
+        32767 if x >= 1.0 else (-32768 if x <= -1.0 else int(round(x * 32767)))
+        for x in samples
+    ]
+    return [struct.pack(f"<{len(clipped)}h", *clipped)]
+
+
+def wav_header(rate: int, channels: int = 1, bits: int = 16) -> bytes:
+    """A streaming-compatible 44-byte RIFF/WAVE header with unknown (max) data size.
+
+    Browsers (Chrome/Firefox) play PCM WAV streams with `0xFFFFFFFF` data size; final
+    downloads use `encode_f32_to_wav` which writes exact sizes.
+    """
+    byte_rate = rate * channels * bits // 8
+    block_align = channels * bits // 8
+    data_size = 0xFFFFFFFF
+    riff_size = 0xFFFFFFFF
+    return (
+        b"RIFF"
+        + struct.pack("<I", riff_size)
+        + b"WAVEfmt "
+        + struct.pack("<IHHIIHH", 16, 1, channels, rate, byte_rate, block_align, bits)
+        + b"data"
+        + struct.pack("<I", data_size)
+    )
+
+
 def encode_f32_to_wav(samples: list[float], rate: int, channels: int = 1) -> bytes:
     """Encode mono f32 samples as 16-bit PCM WAV bytes (stdlib `wave`)."""
     import io
@@ -59,11 +89,7 @@ def encode_f32_to_wav(samples: list[float], rate: int, channels: int = 1) -> byt
     w.setnchannels(channels)
     w.setsampwidth(2)
     w.setframerate(rate)
-    clipped = [
-        32767 if x >= 1.0 else (-32768 if x <= -1.0 else int(round(x * 32767)))
-        for x in samples
-    ]
-    w.writeframes(struct.pack(f"<{len(clipped)}h", *clipped))
+    w.writeframes(wav_pcm16_chunks(samples, rate, channels)[0])
     w.close()
     return buf.getvalue()
 

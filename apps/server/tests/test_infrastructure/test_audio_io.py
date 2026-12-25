@@ -129,3 +129,46 @@ def test_render_pdf_missing(tmp_path):
 
 def test_pdf_render_dpi_constant():
     assert PDF_RENDER_DPI == 200
+
+
+# ---------------------------------------------------------------- streaming helpers
+def test_wav_pcm16_chunks_clips_and_packs_little_endian():
+    from avakit.infrastructure.audio_io import wav_pcm16_chunks
+
+    chunks = wav_pcm16_chunks([0.0, 1.0, -1.0, 2.0, -3.0, 0.5], 16000)
+    assert len(chunks) == 1
+    raw = chunks[0]
+    assert len(raw) == 6 * 2
+    values = struct.unpack("<6h", raw)
+    assert values[0] == 0
+    assert values[1] == 32767
+    assert values[2] == -32768
+    assert values[3] == 32767  # clipped above 1.0
+    assert values[4] == -32768  # clipped below -1.0
+    assert values[5] == int(round(0.5 * 32767))
+
+
+def test_wav_header_is_valid_44_byte_pcm16_header():
+    from avakit.infrastructure.audio_io import wav_header
+
+    h = wav_header(24000)
+    assert len(h) == 44
+    assert h[0:4] == b"RIFF" and h[8:12] == b"WAVE"
+    assert h[12:16] == b"fmt " and h[36:40] == b"data"
+    fmt, channels, rate, byte_rate, block_align, bits = struct.unpack("<HHIIHH", h[20:36])
+    assert (fmt, channels, rate, byte_rate, block_align, bits) == (1, 1, 24000, 48000, 2, 16)
+
+
+def test_encode_f32_to_wav_roundtrip():
+    from avakit.infrastructure.audio_io import encode_f32_to_wav
+
+    wav = encode_f32_to_wav([0.0, 0.5, -0.5, 1.0], 16000)
+    assert wav[0:4] == b"RIFF" and wav[8:12] == b"WAVE"
+    assert struct.unpack("<I", wav[40:44])[0] == 4 * 2
+    import io
+    import wave
+
+    with wave.open(io.BytesIO(wav), "rb") as w:
+        assert (w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()) == (1, 2, 16000, 4)
+        frames = struct.unpack("<4h", w.readframes(4))
+    assert frames[0] == 0 and frames[3] == 32767
