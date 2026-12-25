@@ -1,0 +1,174 @@
+//! `engine.json` manifest model (`docs/architecture.md` §۹، `docs/add-engine.md` §۱).
+
+use serde::{Deserialize, Serialize};
+
+/// Top-level engine manifest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EngineManifest {
+    pub protocol: u32,
+    pub id: String,
+    pub version: String,
+    pub kind: String,
+    pub exec: String,
+    #[serde(default)]
+    pub accepts: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub produces: Vec<String>,
+    #[serde(default)]
+    pub streaming: bool,
+    #[serde(default)]
+    pub languages: Vec<String>,
+    #[serde(default)]
+    pub models: Vec<EngineModel>,
+    #[serde(default)]
+    pub params: std::collections::BTreeMap<String, EngineParam>,
+}
+
+/// One model entry in a manifest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EngineModel {
+    pub id: String,
+    #[serde(default)]
+    pub default: bool,
+    #[serde(default)]
+    pub files: Vec<ModelFile>,
+    #[serde(default)]
+    pub license: Option<String>,
+    #[serde(default)]
+    pub commercial_use: Option<bool>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// One downloadable/importable model file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelFile {
+    pub name: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub size: Option<u64>,
+    #[serde(default)]
+    pub uncompressed_sha256: Option<String>,
+    #[serde(default)]
+    pub uncompressed_size: Option<u64>,
+}
+
+/// Type of a parameter in `manifest.params`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ParamType {
+    Integer,
+    Number,
+    String,
+    Boolean,
+    Enum,
+}
+
+/// One parameter schema entry. UI builds the form from this.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EngineParam {
+    #[serde(rename = "type")]
+    pub param_type: ParamType,
+    #[serde(default)]
+    pub default: Option<serde_json::Value>,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub options: Option<Vec<serde_json::Value>>,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ManifestError {
+    #[error("invalid JSON: {0}")]
+    Json(String),
+    #[error("unsupported protocol version: {0} (expected 1)")]
+    Protocol(u32),
+    #[error("invalid field: {0}")]
+    Invalid(String),
+}
+
+impl EngineManifest {
+    /// Parse and validate an `engine.json` document.
+    pub fn from_json_str(s: &str) -> Result<EngineManifest, ManifestError> {
+        let m: EngineManifest =
+            serde_json::from_str(s).map_err(|e| ManifestError::Json(e.to_string()))?;
+        m.validate()?;
+        Ok(m)
+    }
+
+    /// Validate manifest rules: protocol == 1, id `[a-z0-9-]+`, kind in
+    /// `stt|tts|denoise|ocr`, exec relative file name (no path separators).
+    pub fn validate(&self) -> Result<(), ManifestError> {
+        if self.protocol != 1 {
+            return Err(ManifestError::Protocol(self.protocol));
+        }
+        if self.id.is_empty()
+            || !self
+                .id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
+            return Err(ManifestError::Invalid(format!("bad id `{}`", self.id)));
+        }
+        if !matches!(self.kind.as_str(), "stt" | "tts" | "denoise" | "ocr") {
+            return Err(ManifestError::Invalid(format!("bad kind `{}`", self.kind)));
+        }
+        if self.exec.is_empty()
+            || self.exec.contains('/')
+            || self.exec.contains('\\')
+            || self.exec == ".."
+            || self.exec == "."
+        {
+            return Err(ManifestError::Invalid(format!(
+                "exec must be a file name inside the engine directory: `{}`",
+                self.exec
+            )));
+        }
+        if self.version.is_empty() {
+            return Err(ManifestError::Invalid("empty version".into()));
+        }
+        for m in &self.models {
+            if m.id.is_empty() {
+                return Err(ManifestError::Invalid("model with empty id".into()));
+            }
+            for f in &m.files {
+                if f.name.is_empty()
+                    || f.name.contains('/')
+                    || f.name.contains('\\')
+                    || f.name == ".."
+                {
+                    return Err(ManifestError::Invalid(format!(
+                        "bad model file name `{}`",
+                        f.name
+                    )));
+                }
+            }
+        }
+        for (name, p) in &self.params {
+            if p.param_type == ParamType::Enum && p.options.as_ref().is_none_or(|o| o.is_empty()) {
+                return Err(ManifestError::Invalid(format!(
+                    "enum param `{name}` has no options"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// The default model id, if any (first with `default: true`, else the first model).
+    pub fn default_model_id(&self) -> Option<&str> {
+        self.models
+            .iter()
+            .find(|m| m.default)
+            .or_else(|| self.models.first())
+            .map(|m| m.id.as_str())
+    }
+}

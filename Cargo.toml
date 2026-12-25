@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/engine-protocol",
+    "crates/engine-sdk",
+    "engines/echo",
+]
+exclude = [
+    "spikes/stt",
+    "spikes/tts",
+    "spikes/stt/vendor/tinyasr",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

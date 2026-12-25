@@ -1,0 +1,81 @@
+//! Manifest (`engine.json`) parsing and validation tests.
+use engine_protocol::manifest::{EngineManifest, ManifestError, ParamType};
+
+const GOOD: &str = r#"{
+  "protocol": 1,
+  "id": "tinyasr",
+  "version": "0.1.0",
+  "kind": "stt",
+  "exec": "engine-tinyasr",
+  "accepts": [{"type": "audio", "rate": 16000, "channels": 1}],
+  "produces": ["text"],
+  "streaming": true,
+  "languages": ["fa", "en"],
+  "models": [{
+    "id": "en-fa", "default": true,
+    "files": [{"name": "en-fa.tzf", "url": "https://example.invalid/en-fa.tzf", "sha256": "abc", "size": 34619127}],
+    "license": "GPL-3.0-or-later", "commercial_use": true
+  }],
+  "params": {"threads": {"type": "integer", "default": 4, "min": 1, "max": 16}}
+}"#;
+
+#[test]
+fn parses_plan_example() {
+    let m = EngineManifest::from_json_str(GOOD).unwrap();
+    assert_eq!(m.protocol, 1);
+    assert_eq!(m.id, "tinyasr");
+    assert_eq!(m.kind, "stt");
+    assert_eq!(m.exec, "engine-tinyasr");
+    assert_eq!(m.accepts.len(), 1);
+    assert_eq!(m.models.len(), 1);
+    assert_eq!(m.default_model_id(), Some("en-fa"));
+    assert_eq!(m.params["threads"].param_type, ParamType::Integer);
+    assert!(m.models[0].commercial_use.unwrap());
+}
+
+#[test]
+fn rejects_bad_protocol() {
+    let s = GOOD.replace("\"protocol\": 1", "\"protocol\": 2");
+    assert!(matches!(
+        EngineManifest::from_json_str(&s),
+        Err(ManifestError::Protocol(2))
+    ));
+}
+
+#[test]
+fn rejects_bad_id_kind_exec_and_file() {
+    for (from, to) in [
+        ("\"id\": \"tinyasr\"", "\"id\": \"Tiny ASR\""),
+        ("\"kind\": \"stt\"", "\"kind\": \"video\""),
+        (
+            "\"exec\": \"engine-tinyasr\"",
+            "\"exec\": \"../bin/engine-tinyasr\"",
+        ),
+        ("\"name\": \"en-fa.tzf\"", "\"name\": \"../en-fa.tzf\""),
+    ] {
+        let s = GOOD.replace(from, to);
+        assert!(
+            matches!(
+                EngineManifest::from_json_str(&s),
+                Err(ManifestError::Invalid(_))
+            ),
+            "expected invalid for {to}"
+        );
+    }
+}
+
+#[test]
+fn rejects_invalid_json_and_enum_without_options() {
+    assert!(matches!(
+        EngineManifest::from_json_str("{bad"),
+        Err(ManifestError::Json(_))
+    ));
+    let s = GOOD.replace(
+        "\"threads\": {\"type\": \"integer\", \"default\": 4, \"min\": 1, \"max\": 16}",
+        "\"mode\": {\"type\": \"enum\"}",
+    );
+    assert!(matches!(
+        EngineManifest::from_json_str(&s),
+        Err(ManifestError::Invalid(_))
+    ));
+}
