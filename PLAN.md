@@ -182,13 +182,15 @@ UI یک اپ React است که در مرورگر باز می‌شود و با Fa
 - بدون installer و code signing.
 
 ## 8. چک‌لیست پذیرش
-- [ ] با شبکه قطع، هر چهار بخش کار می‌کند (از مرورگر روی `localhost`).
-- [ ] هسته جدید فقط با کپی پوشه اضافه می‌شود.
-- [ ] سه pipeline آماده اجرا می‌شوند.
-- [ ] مسیر کاربری با حروف فارسی و فاصله مشکلی ندارد.
-- [ ] CPU بدون AVX2 خطای خوانا می‌دهد، نه crash.
-- [ ] crash هر هسته سرور و UI را نمی‌بندد.
-- [ ] notices همه اجزا داخل برنامه دیده می‌شود (شامل لایسنس‌های PDFium/pypdfium2).
+- [x] با شبکه قطع، هر چهار بخش کار می‌کند (از مرورگر روی `localhost`). — تست‌های واقعی هر چهار موتور بدون شبکه اجرا شدند (`docs/progress.md`، کارت‌های ۱۰، ۱۲، ۱۳، ۱۵)؛ UI در Firefox محلی روی `localhost:8799` باز شد.
+- [x] هسته جدید فقط با کپی پوشه اضافه می‌شود. — `test_copying_engine_folder_adds_engine_without_restart` (کپی پوشه echo در `data/engines/` + `POST /api/engines/scan`).
+- [x] سه pipeline آماده اجرا می‌شوند. — سه preset پیش‌فرض + تست‌های pipeline در `test_api_card17.py` (`docs/progress.md` کارت ۱۶).
+- [x] مسیر کاربری با حروف فارسی و فاصله مشکلی ندارد. — `test_persian_path_with_spaces`.
+- [x] CPU بدون AVX2 خطای خوانا می‌دهد، نه crash. — `crates/engine-sdk/src/cpu.rs` (۶ تست واحد) + `test_engine_start_failure_shows_readable_reason_in_job_error`. شبیه‌سازی CPU بدون AVX2 با qemu در این محیط ممکن نبود.
+- [x] crash هر هسته سرور و UI را نمی‌بندد. — `test_killed_idle_engine_is_restarted_by_next_job`, `test_engine_crash_mid_job_errors_job_restarts_once_and_server_stays_up`.
+- [x] notices همه اجزا داخل برنامه دیده می‌شود (شامل لایسنس‌های PDFium/pypdfium2). — صفحه `/notices` (`GET /api/notices`، `GET /api/notices/file`).
+- [ ] تأیید شنیداری کیفیت TTS توسط کاربر و تست میکروفون واقعی مرورگر با اجازه کاربر — نیازمند حضور کاربر.
+- [ ] اجرای واقعی `tools/prepare-dpdfnet` (`fast-dpdfnet optimize --mode t1`) — نیازمند نصب پکیج `onnx` با اجازه کاربر (در `tools/prepare-dpdfnet/requirements.txt`).
 
 ## 9. ریسک‌ها
 | ریسک | کشف | تصمیم در صورت وقوع (با کاربر) |
