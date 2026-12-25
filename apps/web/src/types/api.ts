@@ -1,0 +1,68 @@
+// DTOs mirroring the Python host pydantic models / dict shapes.
+export interface EngineModelFile {
+  name: string;
+  url: string | null;
+  sha256: string | null;
+  size: number | null;
+}
+
+export interface EngineModel {
+  id: string;
+  default: boolean;
+  license: string | null;
+  commercial_use: boolean | null;
+  files: EngineModelFile[];
+}
+
+export interface ParamSchema {
+  type: 'integer' | 'number' | 'string' | 'boolean' | 'enum';
+  default?: unknown;
+  min?: number;
+  max?: number;
+  options?: unknown[];
+  description?: string;
+}
+
+export interface EngineDescriptor {
+  id: string;
+  version: string;
+  kind: 'stt' | 'tts' | 'denoise' | 'ocr';
+  exec: string;
+  accepts: { type: string; rate?: number; channels?: number }[];
+  produces: string[];
+  streaming: boolean;
+  languages: string[];
+  default_model: string | null;
+  models: EngineModel[];
+  params: Record<string, ParamSchema>;
+  running?: boolean;
+  loaded_model?: string | null;
+}
+
+export interface EnginesResponse {
+  engines: EngineDescriptor[];
+  errors: Record<string, string>;
+}
+
+export interface Job {
+  id: string;
+  engine_id: string;
+  model_id: string | null;
+  params: Record<string, unknown>;
+  status: 'queued' | 'running' | 'done' | 'cancelled' | 'error';
+  created_at: number;
+  finished_at: number | null;
+  text: string | null;
+  partial: { committed: string; provisional: string };
+  result: Record<string, unknown> | null;
+  audio_rate: number | null;
+  audio_samples: number;
+  error_code: string | null;
+  error_message: string | null;
+}
+
+export interface Health {
+  status: string;
+  protocol: number;
+  engines: string[];
+}

@@ -212,3 +212,66 @@ exit=0
 
 ### Commit
 `4eff0a3` — `card-02: add denoise (dpdfnet) and ocr (bina) engines with AudioIO and tests`
+
+---
+
+## Card 3: اسکلت monorepo و CI (بخش بدون دانلود)
+
+تاریخ: 2026-12-25. وضعیت: Completed برای بخش قابل اجرا بدون دانلود npm؛ `apps/web` با symlink به بسته‌های محلی موجود سیستم تأیید شد.
+
+### هدف
+ایجاد ساختار ریشه طبق `docs/structure.md` و `.github/workflows/ci.yml` تا دستورهای تأیید AGENTS.md از ریشه کار کنند.
+
+### فایل‌های ایجادشده
+- `LICENSE` (متن کامل GPL-3.0، کپی از `spikes/stt/vendor/tinyasr/LICENSE`)، `LICENSE_NOTICES.md` (فهرست لایسنس همه اجزا از جمله Bina CC BY-NC 4.0، PDFium، Vazirmatn OFL).
+- `README.md` (معرفی کوتاه، requirements، build آفلاین با `SHERPA_ONNX_ARCHIVE_DIR`/`ORT_LIB_PATH`، `run.sh`، تست‌ها، لایسنس).
+- `run.sh` — ساخت venv در صورت نبود، تولید `AVAKIT_TOKEN`، اجرای `uvicorn avakit.main:create_app --factory` روی `127.0.0.1:8765` (یا `AVAKIT_HOST`/`AVAKIT_PORT`) با `cwd` سرور.
+- `pytest.ini` در ریشه (`testpaths = apps/server/tests`, `pythonpath = apps/server`, `asyncio_mode = auto`) تا `python3 -m pytest` از ریشه کار کند.
+- `.github/workflows/ci.yml` با سه job: `rust` (fmt، clippy، test؛ دانلود آرشیوهای native با بررسی SHA-256 و قرار دادن در `~/avakit-data/build` تا build scriptها خودشان دانلود نکنند)، `python` (ffmpeg، requirements، pytest)، `web` (npm install، lint، build).
+- `.gitignore`: افزوده شد `dist/`؛ باینری‌های کپی‌شده در `engines/*/engine-*` و `node_modules/` و `.venv/` نادیده گرفته می‌شوند.
+- `apps/web/` اسکلت کامل: `package.json`، `index.html`، `tsconfig.json`، `vite.config.ts`، `eslint.config.js`، فونت‌های Vazirmatn (woff2 + OFL.txt)، `src/{main.tsx,App.tsx,index.css,api/{client,engines,jobs}.ts,types/api.ts}`.
+  - `App.tsx` فهرست هسته‌ها را از `GET /api/engines` می‌خواند و چهار بخش STT/Denoise/TTS/OCR را از روی `kind` manifest نشان می‌دهد (بدون نام هسته hardcode).
+- `apps/server/avakit/main.py`: `create_app` اکنون `Settings.from_env()` را می‌خواند تا `AVAKIT_HOST`/`AVAKIT_PORT`/`AVAKIT_DATA_DIR` در `run.sh` اثر کنند.
+
+### دستورهای تأیید از ریشه و خروجی واقعی
+با `SHERPA_ONNX_ARCHIVE_DIR=/home/amiram/avakit-data/build/sherpa-onnx` و `ORT_LIB_PATH=/home/amiram/avakit-data/build/ort/lib`:
+```
+$ cargo fmt --check
+exit=0
+$ cargo clippy --workspace -- -D warnings
+Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.58s
+exit=0
+$ cargo test --workspace
+(engine-protocol 22، engine-sdk 5+13، fa-text 42، tinyasr 14+1 doc؛ 0 failed)
+exit=0
+$ python3 -m pytest -q
+79 passed, 7 skipped in 28.02s
+exit=0
+```
+- `pytest` سیستم (بدون pypdfium2 در global) ۷ تست وابسته به pypdfium2 را skip می‌کند؛ با venv پروژه `apps/server/.venv/bin/python -m pytest -q` ۸۶ تست همه pass شدند.
+- `apps/web`:
+  ```
+  $ cd apps/web && npm run lint
+  > eslint .
+  exit=0
+  $ cd apps/web && npm run build
+  > tsc --noEmit && vite build
+  ✓ 18 modules transformed.
+  dist/assets/index-…css   13.57 kB │ gzip:  3.50 kB
+  dist/assets/index-…js   223.13 kB │ gzip: 70.08 kB
+  ✓ built in 197ms
+  exit=0
+  ```
+  (برای این اجرا `apps/web/node_modules` موقتاً با symlink به بسته‌های موجود در دیگر پروژه‌های همین سیستم ساخته شد: react/react-dom 19.3.x، vite 8.3.8، @vitejs/plugin-react 6.3.0، @tailwindcss/vite 4.3.3، tailwindcss 4.3.3، typescript 5.9.3، eslint 9.39.4، typescript-eslint 8.76.0، eslint-plugin-react-hooks 7.1.1، globals 14.0.0؛ هیچ بسته‌ای دانلود نشد. این symlinkها commit نمی‌شوند و `package-lock.json` هنوز ساخته نشده است.)
+- `run.sh`:
+  ```
+  $ timeout 6 ./run.sh & curl -s http://127.0.0.1:8765/api/health
+  http=200
+  {"status":"ok","protocol":1,"engines":[]}
+  ```
+  و در شات‌داون: `Application shutdown complete.` / `Finished server process`.
+
+### موارد باقی‌مانده
+- تأیید CI واقعی روی GitHub (`ubuntu-latest`) انجام نشد چون ریپو remote ندارد و workflow فقط به‌صورت YAML معتبر است (اجرای محلی دستورها انجام شد).
+- `apps/web/package-lock.json` هنگام اولین `npm install` ساخته می‌شود (نیاز به دانلود npm).
+- UI کامل (صفحات STT/Denoise/TTS/OCR/...) در کارت‌های ۱۱، ۱۴، ۱۵، ۱۶ و ۱۸ خواهد آمد؛ فعلاً اسکلت و نمایش فهرست هسته‌ها است.

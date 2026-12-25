@@ -27,7 +27,7 @@ def create_app(
     token: str | None = None,
     token_provided: bool = False,
 ) -> FastAPI:
-    settings = settings or Settings()
+    settings = settings or Settings.from_env()
     if not token_provided:
         from .presentation.security import new_token, token_from_env
 
