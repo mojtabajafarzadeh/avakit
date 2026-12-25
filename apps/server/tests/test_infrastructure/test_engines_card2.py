@@ -148,6 +148,46 @@ def test_dpdfnet_denoises_noisy_audio(tmp_path, dpdfnet_binary):
     assert ep.proc.returncode == 0
 
 
+def test_dpdfnet_streaming_mode_emits_multiple_audio_frames(tmp_path, dpdfnet_binary):
+    """PLAN card 12: in `mode=streaming` the OnlineSpeechDenoiser emits `audio_out` chunk by
+    chunk while audio input is processed (multiple frames), instead of one frame at the end."""
+    _ensure_noisy_inputs()
+    samples = _raw_f32(INPUTS_DIR / "noisy-10s-16k.raw")
+    desc = _make_engine_dir(tmp_path, "dpdfnet", dpdfnet_binary)
+    sup = Supervisor(log_dir=tmp_path / "logs", load_timeout=60)
+    frame = 8000  # 0.5 s @ 16 kHz
+    inputs = [
+        {
+            "type": "audio",
+            "samples": samples[i : i + frame],
+            "rate": 16000,
+            "channels": 1,
+        }
+        for i in range(0, len(samples), frame)
+    ]
+
+    async def go():
+        ep = await sup.load(
+            desc, "baseline", str(DPDFNET_MODELS), {"threads": 4, "mode": "streaming"}
+        )
+        out_chunks = []
+        res = await sup.run_job(
+            ep, "job-dn-stream", {},
+            inputs,
+            on_audio_out=lambda s, r: out_chunks.append((list(s), r)),
+        )
+        await sup.shutdown("dpdfnet")
+        return res, out_chunks
+
+    res, chunks = asyncio.run(go())
+    assert res["status"] == "done", res.get("error_message")
+    assert res["result"]["meta"]["mode"] == "streaming"
+    assert res["result"]["meta"]["output_samples"] == len(samples)
+    assert len(chunks) > 1  # emitted incrementally, not one frame after `end`
+    assert {r for _, r in chunks} == {16000}
+    assert sum(len(c) for c, _ in chunks) == len(samples)
+
+
 def test_dpdfnet_rejects_non_16k(tmp_path, dpdfnet_binary):
     desc = _make_engine_dir(tmp_path, "dpdfnet", dpdfnet_binary)
     sup = Supervisor(log_dir=tmp_path / "logs", load_timeout=60)

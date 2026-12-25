@@ -4,8 +4,16 @@
   "version": "0.1.0",
   "kind": "denoise",
   "exec": "engine-dpdfnet",
-  "accepts": [{"type": "audio", "rate": 16000, "channels": 1}],
-  "produces": ["audio"],
+  "accepts": [
+    {
+      "type": "audio",
+      "rate": 16000,
+      "channels": 1
+    }
+  ],
+  "produces": [
+    "audio"
+  ],
   "streaming": true,
   "languages": [],
   "models": [
@@ -26,7 +34,26 @@
     }
   ],
   "params": {
-    "threads": {"type": "integer", "default": 4, "min": 1, "max": 16},
-    "attenuation_limit_db": {"type": "number", "default": 0.0, "min": 0.0, "max": 60.0}
+    "threads": {
+      "type": "integer",
+      "default": 4,
+      "min": 1,
+      "max": 16
+    },
+    "attenuation_limit_db": {
+      "type": "number",
+      "default": 0.0,
+      "min": 0.0,
+      "max": 60.0
+    },
+    "mode": {
+      "type": "enum",
+      "default": "offline",
+      "options": [
+        "offline",
+        "streaming"
+      ],
+      "description": "offline: whole-file DPDFNet (best quality); streaming: OnlineSpeechDenoiser emits audio while input arrives"
+    }
   }
 }
