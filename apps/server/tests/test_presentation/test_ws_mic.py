@@ -2,7 +2,6 @@
 import json
 import shutil
 import struct
-import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -46,7 +45,6 @@ def test_mic_stream_transcribes_with_echo(client):
         started = ws.receive_json()
         assert started["event"] == "mic://started", started
         assert started["rate"] == 16000
-        job_id = started["job_id"]
 
         # 3 binary PCM frames (1000 samples each) + end
         for _ in range(3):

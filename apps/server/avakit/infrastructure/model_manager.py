@@ -20,15 +20,15 @@ from __future__ import annotations
 import asyncio
 import gzip
 import hashlib
-import json
 import logging
 import os
 import re
 import shutil
 import time
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, AsyncIterator
+from typing import Any
 
 import httpx
 
@@ -49,6 +49,10 @@ GZIP_MAGIC = b"\x1f\x8b"
 TZF_MAGICS = (b"TZF1", b"TZF2", b"TZF3", b"TZF4", b"TZF5")
 CHUNK_SIZE = 256 * 1024
 USER_AGENT = "avakit-model-manager/0.1"
+# Model pack (zip) limits: protects against zip bombs and huge packs.
+MAX_PACK_FILES = 4096
+MAX_PACK_UNCOMPRESSED_BYTES = 16 * 1024 * 1024 * 1024  # 16 GiB
+MAX_PACK_FILE_BYTES = 8 * 1024 * 1024 * 1024  # 8 GiB per file
 
 
 @dataclass
@@ -487,6 +491,122 @@ class ModelManager:
         self._part_path(target).unlink(missing_ok=True)
         log.info("imported model file %s/%s/%s from %s (sha256=%s)", descriptor.id, model_id, file_name, src, digest)
         return self._file_status(descriptor.id, model_id, fspec)
+
+    # ---- import from a model pack (zip) ----
+    def import_zip(
+        self,
+        descriptor: EngineDescriptor,
+        model_id: str,
+        zip_path: str,
+        max_bytes: int | None = None,
+    ) -> ModelStatus:
+        """Install a model from a zip "model pack".
+
+        The archive may store each manifest file either at the archive root or inside one
+        top-level folder (e.g. `microscopy/reader.onnx`). Entries are matched against the
+        model's manifest file names; each file is validated (size/sha256, .gz rules) before it
+        is moved into place, and extra/unknown entries are ignored. If any manifest file is
+        missing or fails verification the model is reported incomplete by `model_status`.
+        """
+        spec, _ = self.find_model(descriptor, model_id)
+        if spec is None:
+            raise DomainError(ErrorCode.INVALID_MODEL, f"unknown model `{model_id}`")
+        if not spec.files:
+            raise DomainError(ErrorCode.INVALID_MODEL, f"model `{spec.id}` declares no files")
+        src = Path(zip_path)
+        if not str(zip_path).strip():
+            raise DomainError(ErrorCode.INVALID_REQUEST, "zip path is required")
+        if not src.is_file():
+            raise DomainError(ErrorCode.INVALID_INPUT, f"zip file not found: {src}")
+        if max_bytes is not None and src.stat().st_size > max_bytes:
+            raise DomainError(
+                ErrorCode.RESOURCE_EXHAUSTED,
+                f"zip file is larger than the {max_bytes} byte limit",
+            )
+        try:
+            zf = zipfile.ZipFile(src)
+        except (zipfile.BadZipFile, OSError) as e:
+            raise DomainError(ErrorCode.INVALID_INPUT, f"not a valid zip file: {e}") from e
+        with zf:
+            infos = [i for i in zf.infolist() if not i.is_dir()]
+            if len(infos) > MAX_PACK_FILES:
+                raise DomainError(
+                    ErrorCode.INVALID_INPUT, f"model pack has too many files ({len(infos)} > {MAX_PACK_FILES})"
+                )
+            total = sum(i.file_size for i in infos)
+            if total > MAX_PACK_UNCOMPRESSED_BYTES:
+                raise DomainError(
+                    ErrorCode.INVALID_INPUT,
+                    f"model pack is too large uncompressed ({total} bytes)",
+                )
+            # Split every member into path segments; skip unsafe entries entirely.
+            segmented: list[tuple[tuple[str, ...], zipfile.ZipInfo]] = []
+            for info in infos:
+                parts = tuple(
+                    p for p in info.filename.replace("\\", "/").split("/") if p not in ("", ".")
+                )
+                if not parts or any(p == ".." for p in parts):
+                    continue
+                if info.flag_bits & 0x1:
+                    raise DomainError(
+                        ErrorCode.INVALID_INPUT, f"model pack member is encrypted: {info.filename}"
+                    )
+                segmented.append((parts, info))
+            # Map manifest file name -> zip member: exact path at the root, or the same path
+            # under exactly one leading folder (e.g. `microscopy/reader.onnx`).
+            by_name: dict[str, zipfile.ZipInfo] = {}
+            for fspec in spec.files:
+                want = tuple(fspec.name.split("/"))
+                exact = [info for parts, info in segmented if parts == want]
+                nested = [info for parts, info in segmented if len(parts) == len(want) + 1 and parts[1:] == want]
+                if exact:
+                    by_name[fspec.name] = exact[0]
+                elif nested:
+                    by_name[fspec.name] = nested[0]
+            missing = [f.name for f in spec.files if f.name not in by_name]
+            if missing:
+                raise DomainError(
+                    ErrorCode.INVALID_MODEL,
+                    "model pack is missing files: " + ", ".join(missing),
+                )
+            imported: list[str] = []
+            for fspec in spec.files:
+                info = by_name[fspec.name]
+                if info.file_size > MAX_PACK_FILE_BYTES:
+                    raise DomainError(
+                        ErrorCode.INVALID_INPUT, f"model pack member is too large: {fspec.name}"
+                    )
+                if info.file_size == 0:
+                    raise DomainError(ErrorCode.INVALID_INPUT, f"model pack member is empty: {fspec.name}")
+                target = self.file_path(descriptor.id, spec.id, fspec.name)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                tmp = target.with_name(target.name + ".zip.tmp")
+                try:
+                    with zf.open(info) as zin, open(tmp, "wb") as zout:
+                        shutil.copyfileobj(zin, zout, CHUNK_SIZE)
+                except (zipfile.BadZipFile, OSError, RuntimeError) as e:
+                    tmp.unlink(missing_ok=True)
+                    raise DomainError(
+                        ErrorCode.INVALID_INPUT, f"could not extract `{fspec.name}`: {e}"
+                    ) from e
+                try:
+                    digest = finalize_source(tmp, target, fspec)
+                except DomainError as e:
+                    tmp.unlink(missing_ok=True)
+                    raise DomainError(ErrorCode.INVALID_MODEL, e.message) from e
+                self._part_path(target).unlink(missing_ok=True)
+                imported.append(f"{fspec.name} (sha256={digest})")
+                log.info(
+                    "imported model file %s/%s/%s from model pack %s", descriptor.id, spec.id, fspec.name, src
+                )
+        status = self.model_status(descriptor, spec)
+        if status.complete:
+            self._set_state(descriptor.id, spec.id, "installed", status.total_bytes, status.total_bytes)
+        else:
+            self._set_state(
+                descriptor.id, spec.id, "error", status.total_bytes, None, error=status.problem or "verification failed"
+            )
+        return status
 
     # ---- download with resume ----
     def _lock(self, key: tuple[str, str]) -> asyncio.Lock:

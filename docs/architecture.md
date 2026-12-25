@@ -15,7 +15,7 @@
 ```
 ┌────────────────────────────────────────────────────────────────────┐
 │  React UI (apps/web/src) ── HTTP REST + WebSocket (localhost) ──┐│
-│  /stt /denoise /tts /ocr /pipelines /library /models /settings  ││
+│  /stt /denoise /tts /ocr /pipelines /library /models /settings /notices ││
 └──────────────────────────────┬─────────────────────────────────────┘│
                                │
 ┌──────────────────────────────▼─────────────────────────────────────┐
@@ -170,6 +170,7 @@ UI: انتخاب هسته/مدل/ورودی → FastAPI endpoint (POST /api/jobs
 | بستن برنامه | supervisor `shutdown` می‌فرستد، 3 ثانیه صبر، سپس kill؛ kill روی process group (`os.killpg`) همه فرزندان را می‌بندد تا پروسه یتیم نماند |
 | خروجی بیش از سقف | frame با `header_len > 64KB` یا `payload_len > 8MB` → `protocol_error` و بستن اتصال |
 | stderr | فقط برای لاگ، در فایل لاگ برنامه ذخیره می‌شود؛ هرگز به عنوان پیام پروتکل خوانده نمی‌شود |
+| CPU بدون AVX2 | در `crates/engine-sdk/src/cpu.rs` پیش از شروع حلقه پروتکل: روی x86_64 بدون AVX2 پیام خوانا روی stderr (`CPU does not support AVX2...`) و خروج با کد 78 (بدون crash داخل کتابخانه native). Supervisor کد خروج و آخرین خط لاگ stderr هسته را در پیام `engine_start_failed` به UI می‌دهد. با `AVAKIT_ALLOW_NO_AVX2=1` عبور ممکن است. |
 | بیکاری | پس از 5 دقیقه بیکاری هسته unload و پروسه متوقف می‌شود (کارت ۱۸) |
 
 ## ۸. Artifact (مدل داده)
@@ -230,7 +231,7 @@ CREATE TABLE artifacts(
 - `id` یکتا و فقط `[a-z0-9-]`.
 - `kind` یکی از `stt`, `tts`, `denoise`, `ocr` (شرح داده‌ای؛ UI بر اساس آن صفحه را می‌سازد).
 - `exec` نام فایل اجرایی داخل همان پوشه هسته است (مسیر نسبی به پوشه هسته؛ در لینوکس binary یا اسکریپت با اجازه اجرا).
-- `accepts`: فهرست نوع ورودی قابل قبول؛ `type` یکی از `audio`, `text`, `image`, `pdf` (همان `kind`های Artifact). `rate`/`channels` اختیاری برای `audio`.
+- `accepts`: فهرست نوع ورودی قابل قبول؛ `type` یکی از `audio`, `text`, `image`, `pdf` (همان `kind`های Artifact). `rate`/`channels` اختیاری برای `audio`. ورودی با `"optional": true` (مثل `{"type":"audio","rate":24000,"channels":1,"optional":true}` برای voice cloning در pokka) هسته را به مقصد «ارسال به…» تبدیل نمی‌کند، اما job می‌تواند یک فایل صوتی مرجع همراه ورودی اصلی بفرستد (با نرخ اعلام‌شده decode و به ۵ ثانیه محدود می‌شود؛ برای میکروفون زنده قابل استفاده نیست).
 - `produces`: فهرست نوع خروجی (`text`, `audio`, `text+boxes`, ...) — برای UI و Router.
 - `models`: هر مدل با `id`، `default`، `files` (هر فایل `name`, `url`, `sha256`, `size`)، `license`, `commercial_use`. فایل‌ها می‌توانند `.gz` باشند که ModelManager باز می‌کند.
 - `params`: schema تنظیمات که UI فرم آن را می‌سازد: `type`: `integer|number|string|boolean|enum`، `default`، `min`/`max` برای عددی، `options` برای enum.
@@ -329,13 +330,17 @@ CREATE TABLE artifacts(
   - `POST /api/models/{engine_id}/{model_id}/download` با body اختیاری `{"file": "<name>"}` → شروع دانلود (فقط با این درخواست صریح)؛ پیش‌فرض در پس‌زمینه و با `?wait=true` تا پایان منتظر می‌ماند. تلاش هم‌زمان دوم → 409 `busy`.
   - `POST /api/models/{engine_id}/{model_id}/import` با `{"file": "<name>", "source_path": "/local/path"}` → کپی از فایل محلی روی همین سیستم.
   - `POST /api/models/{engine_id}/{model_id}/import-upload` (multipart: `name` + `file`) → برای مرورگر روی ویندوز که مسیر لینوکسی ندارد؛ سقف `max_upload_bytes` (512MB).
+  - `POST /api/models/{engine_id}/{model_id}/import-zip` با `{"source_path": "/path/to/pack.zip"}` → نصب «model pack» از فایل zip.
+  - `POST /api/models/{engine_id}/{model_id}/import-zip-upload` (multipart: `file`) → همان ولی با آپلود از مرورگر؛ سقف `max_upload_bytes`.
+  - ساختار model pack: فایل‌های manifest این مدل، یا در ریشه zip یا زیر دقیقاً یک پوشه (مثلاً `microscopy/reader.onnx`). هر فایل قبل از قرار گرفتن در جای نهایی با size/sha256 (و قواعد `.gz`) بررسی می‌شود؛ فایل‌های اضافی نادیده گرفته می‌شوند؛ memberهای `..`/absolute نادیده گرفته می‌شوند؛ member رمزگذاری‌شده رد می‌شود؛ سقف‌ها: 4096 فایل، 16 GiB مجموع بازشده، 8 GiB هر فایل. اگر فایلی کم باشد قبل از استخراج با `invalid_model` رد می‌شود. صفحه `/models` بخش «نصب model pack (فایل zip)» را برای هر مدل دارد.
 - محل مدل در job: اگر درخواست `model_dir` نداشته باشد و manifest برای `model_id` فایل تعریف کرده باشد، host از `ModelManager` استفاده می‌کند: اگر مدل کامل و تأییدشده باشد `models/<engine>/<model>/` داده می‌شود، در غیر این صورت job با `model_not_found` و پیام راهنما شکست می‌خورد (بدون دانلود خودکار). `params` درخواست با defaultهای manifest ادغام می‌شود (`effective_params`).
 - صفحه `/models` (`apps/web/src/pages/ModelsPage.tsx`): وضعیت هر مدل و فایل، نوار پیشرفت، دکمه دانلود/ادامه، ورود از مسیر محلی و آپلود فایل، نمایش لایسنس و هشدار غیرتجاری، مسیر ذخیره و SHA-256 مورد انتظار.
 
 ## ۱۲. UI
 
 - اپ React در مرورگر (`http://localhost:<port>`) با HTTP REST و WebSocket به FastAPI وصل می‌شود.
-- صفحه‌ها: `/stt`, `/denoise`, `/tts`, `/ocr`, `/pipelines`, `/library`, `/models`, `/settings`.
+- صفحه‌ها: `/stt`, `/denoise`, `/tts`, `/ocr`, `/pipelines`, `/library`, `/models`, `/settings`, `/notices`.
+- `/notices`: فهرست اجزای `LICENSE_NOTICES.md` و فایل‌های لایسنس PDFium/pypdfium2 (از `GET /api/notices` و `GET /api/notices/file?path=...`).
 - هر صفحه بخش: انتخاب هسته و مدل ← ورودی (میکروفون مرورگر با `getUserMedia` یا فایل یا «دریافت از Library») ← اجرا/لغو و progress ← خروجی ← «ارسال به…».
 - فرم تنظیمات هر هسته از `params` در manifest ساخته می‌شود.
 - همه متن‌ها RTL-aware با `dir="auto"` و فونت Vazirmatn داخل برنامه.
@@ -350,6 +355,8 @@ CREATE TABLE artifacts(
 - `artifacts/` — فایل‌های Artifact
 - `avakit.db` — SQLite (artifacts، pipelines، settings، history)
 - `logs/` — لاگ برنامه و stderr هسته‌ها
+- `uploads/` — فایل‌های آپلودشده از مرورگر
+- `tmp/` — فایل‌های موقت (PDF رندرشده، آپلود در حال انجام) که پس از پایان job پاک می‌شوند
 
 ## ۱۴. build scriptها و دانلودهای وابسته (لینوکس، تأیید از سورس همان نسخه)
 

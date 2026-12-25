@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from ...domain.errors import DomainError, ErrorCode
 from ..state import AppState
 
 router = APIRouter(prefix="/api", tags=["settings"])

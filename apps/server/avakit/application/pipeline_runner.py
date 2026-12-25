@@ -13,7 +13,6 @@ import time
 import uuid
 from typing import Any
 
-from ..domain.artifact import ArtifactKind
 from ..domain.errors import DomainError, ErrorCode
 from ..domain.job import JobStatus
 
@@ -70,7 +69,6 @@ async def run_pipeline(
     steps = pipeline["steps"]
     rec["status"] = "running"
     rec["started_at"] = time.time()
-    current_job_id: str | None = None
     try:
         step_inputs = list(inputs)
         parent_artifact_id: str | None = None
@@ -119,7 +117,6 @@ async def run_pipeline(
             step_rec["job_id"] = job.id
             step_rec["status"] = "running"
             step_rec["model_id"] = job.model_id
-            current_job_id = job.id
             rec["current_job_id"] = job.id
             publish({"event": "pipeline://step", "run_id": run_id, "step": step_rec})
             task = state.job_tasks.get(job.id)

@@ -17,6 +17,7 @@
 //! ```
 
 pub mod channel;
+pub mod cpu;
 pub mod engine;
 pub mod logging;
 pub mod runtime;
@@ -24,6 +25,7 @@ pub mod runtime;
 pub use channel::{
     Receiver, RecvError, RecvTimeoutError, SendError, SendTimeoutError, Sender, bounded,
 };
+pub use cpu::{REQUIRED_FEATURES, check_cpu_features};
 pub use engine::{Engine, EngineContext, EngineError, JobContext, Output, Result};
 pub use runtime::run;
 

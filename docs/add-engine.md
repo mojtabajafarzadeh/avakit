@@ -48,8 +48,10 @@ my-engine/
 نکات:
 - `kind` نوع صفحه/دسته UI را مشخص می‌کند: `stt` | `tts` | `denoise` | `ocr`.
 - `accepts[].type` یکی از نوع‌های Artifact است: `audio` | `text` | `image` | `pdf`. Router فهرست «ارسال به…» را از همین می‌سازد. هسته OCR فقط `image` را اعلام می‌کند؛ اگر کاربر PDF بدهد، host پایتون به صورت عمومی (بر اساس `accepts`) PDF را با `pypdfium2` در ۲۰۰ DPI به تصویر رندر می‌کند (بخش ۶.۳ `docs/architecture.md`).
+- `accepts[]` با `"optional": true` (فقط برای `audio`): ورودی مرجع اختیاری در کنار ورودی اصلی (مثل voice cloning در pokka: `{"type":"audio","rate":24000,"channels":1,"optional":true}`). این ورودی هسته را مقصد «ارسال به…» نمی‌کند، در `/ws/mic` قابل استفاده نیست و به ۵ ثانیه محدود می‌شود. host فایل را با نرخ اعلام‌شده decode می‌کند و به ترتیب ورودی‌ها به هسته می‌فرستد.
 - `params` را UI به‌صورت خودکار به فرم تبدیل می‌کند: `type` یکی از `integer` | `number` | `string` | `boolean` | `enum`؛ برای `enum` فیلد `options`؛ برای عددی `min`/`max`.
 - مدل‌ها نباید داخل git بروند؛ فقط `url`، `sha256` و `size` در manifest ثبت می‌شوند. URL باید به commit/tag پایدار اشاره کند نه `main`.
+- مدل می‌تواند به صورت **model pack** (فایل zip) از صفحه `/models` نصب شود: `POST /api/models/{engine_id}/{model_id}/import-zip` با `{"source_path": "..."}` یا `import-zip-upload` با آپلود فایل. فایل‌های manifest مدل باید در ریشه zip یا زیر دقیقاً یک پوشه باشند؛ هر فایل با `size`/`sha256` بررسی می‌شود.
 
 ## ۲. پیاده‌سازی پروسه
 
@@ -89,6 +91,7 @@ fn main() {
 - `header_len <= 64KB` و `payload_len <= 8MB`.
 - فیلدهای ناشناخته را نادیده بگیرید.
 - `hello.id` و `hello.version` باید با manifest برابر باشند.
+- اگر از `engine-sdk` استفاده می‌کنید، `run()` پیش از شروع حلقه پروتکل CPU را بررسی می‌کند: روی x86_64 بدون AVX2 پیام خوانا روی stderr چاپ و با کد 78 خارج می‌شود (نه crash). با `AVAKIT_ALLOW_NO_AVX2=1` این بررسی دور زده می‌شود.
 
 ## ۳. اجرای conformance
 
@@ -116,7 +119,7 @@ engine-conformance --manifest path/to/my-engine/engine.json
 
 1. پوشه هسته را در `~/.local/share/avakit/engines/<id>/` (یا `$XDG_DATA_HOME/avakit/engines/<id>/`) کپی کنید.
 2. در UI، فهرست هسته‌ها را باز کنید (Registry هنگام start یا با «Scan» پوشه را می‌خواند). هسته بدون rebuild برنامه ظاهر می‌شود.
-3. مدل‌ها را از طریق `/models` (دانلود از URL یا import از فایل) نصب کنید یا داخل پوشه هسته قرار دهید اگر manifest `url` ندارد.
+3. مدل‌ها را از طریق `/models` (دانلود از URL، import از مسیر محلی، آپلود فایل، یا نصب model pack از فایل zip) نصب کنید یا داخل پوشه هسته قرار دهید اگر manifest `url` ندارد.
 4. در صفحه بخش مربوطه، هسته و مدل را انتخاب و execute کنید.
 
 ## ۵. چک‌لیست افزودن هسته دوم STT (مثال مشخص: `tinyasr-2`)

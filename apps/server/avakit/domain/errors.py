@@ -55,11 +55,12 @@ class EngineNotFoundError(DomainError):
 
 class EngineStartFailedError(DomainError):
     def __init__(self, engine_id: str, reason: str):
-        super().__init__(
-            ErrorCode.ENGINE_START_FAILED,
-            f"Engine `{engine_id}` failed to start",
-            details=reason,
-        )
+        message = f"Engine `{engine_id}` failed to start"
+        if reason:
+            # The reason is part of the message so the UI shows why the engine did not start
+            # (e.g. the engine's own CPU check message).
+            message = f"{message}: {reason}"
+        super().__init__(ErrorCode.ENGINE_START_FAILED, message, details=reason)
 
 
 class EngineCrashedError(DomainError):

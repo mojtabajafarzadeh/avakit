@@ -32,7 +32,15 @@ enum Input {
 }
 
 /// Entry point: run `engine` over stdin/stdout and return the process exit code.
+///
+/// Before the protocol loop starts, the CPU feature check (`crate::cpu`) runs: on x86_64
+/// without AVX2 it logs a readable error to stderr and exits with code 78 (`EX_CONFIG`)
+/// instead of crashing inside a native inference library.
 pub fn run<E: Engine + 'static>(mut engine: E) -> i32 {
+    if let Err(msg) = crate::cpu::check_cpu_features() {
+        log(engine.id(), &format!("CPU check failed: {msg}"));
+        return 78;
+    }
     let (in_tx, in_rx) = bounded::<Input>(IN_CAPACITY);
     let (out_tx, out_rx) = bounded::<Message>(OUT_CAPACITY);
     let out = Output::new(out_tx.clone());

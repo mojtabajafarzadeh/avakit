@@ -62,6 +62,10 @@ class ImportModelRequest(BaseModel):
     source_path: str = Field(min_length=1)
 
 
+class ImportModelPackRequest(BaseModel):
+    source_path: str = Field(min_length=1)
+
+
 class PipelineStep(BaseModel):
     kind: Literal["stt", "tts", "denoise", "ocr"]
     engine_id: str | None = None

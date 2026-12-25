@@ -13,6 +13,7 @@ export const NAV_ITEMS = [
   { path: '/library', label: 'کتابخانه' },
   { path: '/models', label: 'مدل‌ها' },
   { path: '/settings', label: 'تنظیمات' },
+  { path: '/notices', label: 'لایسنس‌ها' },
 ] as const;
 
 function TokenDialog({ open, onClose }: { open: boolean; onClose: () => void }) {

@@ -353,3 +353,337 @@ $ cargo test --workspace --offline   exit=0
 - `engines/echo` همه ۱۰ تست conformance را پاس می‌کند.
 - تست ۷ (نتیجه > 64KB: 80,075 بایت در payload، هدر کوچک) و تست ۸ (نتیجه > 8MB: ۲ chunk پیوسته، `final` فقط در آخری) پاس شدند.
 - برای هسته‌های واقعی (tinyasr/pokka/dpdfnet/bina) این ابزار قابل اجراست، ولی تست‌های ۷ و ۸ به پارامترهای خروجی بزرگ مخصوص هر هسته نیاز دارند (`--big64k-params`/`--big8m-params`) و تست‌های ۹ و ۱۰ فقط هسته‌های audio دارند.
+---
+## Card 7: ArtifactStore و Library
+تاریخ: 2026-12-25. وضعیت: Completed.
+Commit: `1704914` — `card-07: add ArtifactStore (SQLite + files), Library API and /library page`
+### فایل‌های ایجادشده
+- `apps/server/avakit/domain/artifact.py`
+- `apps/server/avakit/infrastructure/artifact_store.py`
+- `apps/server/avakit/presentation/routers/artifacts.py`
+- `apps/server/tests/test_infrastructure/test_artifact_store.py`
+- `apps/server/tests/test_presentation/test_api_card7.py`
+- `apps/web/src/api/artifacts.ts`, `apps/web/src/pages/LibraryPage.tsx`
+### فایل‌های تغییرکرده
+- `apps/server/avakit/infrastructure/db.py` (migration 1: جدول `artifacts`)، `application/job_runner.py` (ذخیره artifact هر job موفق، `send_artifact_to_engine`، `artifact_accepts_target`)، `presentation/routers/jobs.py`، `apps/web/src/App.tsx`, `components/Layout.tsx`
+### دستورها و خروجی واقعی
+```
+$ apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_infrastructure/test_artifact_store.py
+15 passed in 0.73s
+$ apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_presentation/test_api_card7.py
+14 passed in 2.30s
+```
+### نتیجه
+- ساخت، خواندن، حذف (فرزندان حفظ و `parent_id=NULL`)، زنجیره parent، دریافت فایل (`?download=true`، پشتیبانی Range)، «ارسال به…» بر اساس `accepts` هسته‌ها، صفحه `/library`.
+- ذخیره artifact در jobهای موفق: audio (WAV)، text، و خروجی‌های موتور؛ `artifact_id`/`artifact_ids` در پاسخ job.
+- E2E مرورگر (Firefox، `http://localhost:8799/library`): فهرست خروجی‌ها، پخش صدا (`/api/artifacts/<id>/content?token=...`)، دریافت فایل، حذف و لینک «مشتق از» دیده شد.
+- تست‌های این کارت بعد از تغییرات کارت‌های ۱۱–۱۸ هم پاس می‌شوند (اجرای نهایی در انتهای سند).
+---
+## Card 8: ModelManager و صفحه /models
+تاریخ: 2026-12-25. وضعیت: Completed.
+Commit: `b8456d5` — `card-08: add ModelManager (resume download, sha256, local import, gz) and /models page`
+### فایل‌های ایجادشده
+- `apps/server/avakit/infrastructure/model_manager.py` (`ModelManager`, `verify_file`, `verify_stored`, `finalize_source`, `ModelStatus`, `FileStatus`)
+- `apps/server/tests/test_infrastructure/test_model_manager.py`
+- `apps/server/tests/test_presentation/test_api_card8.py`
+- `apps/web/src/api/models.ts`, `apps/web/src/pages/ModelsPage.tsx`
+### فایل‌های تغییرکرده
+- `apps/server/avakit/infrastructure/db.py` (migration 2: جدول `model_state`)
+- `apps/server/avakit/presentation/routers/models.py` (`GET /api/models`, `GET /api/models/{engine}/{model}`, `POST .../download`, `POST .../import`, `POST .../import-upload`)
+- `apps/server/avakit/application/job_runner.py` (`resolve_model_dir`: استفاده خودکار از مدل نصب و تأییدشده)
+- `apps/web/src/App.tsx`, `components/Layout.tsx`
+### دستورها و خروجی واقعی
+```
+$ apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_infrastructure/test_model_manager.py
+38 passed in 8.44s
+$ apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_presentation/test_api_card8.py
+23 passed in 13.37s
+```
+### نتیجه
+- دانلود با resume (HTTP Range؛ پاسخ 206 با `Content-Range` بررسی می‌شود، پاسخ 200 از صفر شروع می‌کند)، بررسی SHA-256 و size، import از مسیر محلی و آپلود مرورگر، پشتیبانی `.gz` و `uncompressed_sha256`/`uncompressed_size`، نمایش لایسنس و هشدار غیرتجاری، صفحه `/models` با وضعیت هر فایل و نوار پیشرفت.
+- هیچ دانلودی خودکار انجام نمی‌شود؛ فقط با درخواست صریح.
+- نصب model pack از فایل zip در کارت ۱۵ به همین ماژول اضافه شد (`import_zip`).
+---
+## Card 9: AudioIO در host پایتون
+تاریخ: 2026-12-25. وضعیت: Completed.
+Commits: `4eff0a3` (AudioIO اولیه), `5303e68` — `card-09: add streaming PCM16/WAV helpers to AudioIO`
+### فایل‌های ایجادشده/تغییرکرده
+- `apps/server/avakit/infrastructure/audio_io.py` (`decode_audio_to_f32`, `encode_f32_to_wav`, `render_pdf_pages`, `wav_pcm16_chunks`, `SUPPORTED_AUDIO_EXT`, `SUPPORTED_IMAGE_EXT`)
+- `apps/server/tests/test_infrastructure/test_audio_io.py`
+### دستورها و خروجی واقعی
+```
+$ apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_infrastructure/test_audio_io.py
+21 passed in 2.29s
+```
+### نتیجه
+- هر ۵ فرمت صوتی (WAV/MP3/OGG/FLAC/M4A) با `ffmpeg` به f32le mono در نرخ موردنظر تبدیل می‌شوند؛ PDF چندصفحه‌ای با `pypdfium2` در ۲۰۰ DPI (قابل تنظیم) رندر می‌شود؛ سقف تعداد صفحه (`max_pdf_pages`) و سقف پیکسل هر صفحه اعمال می‌شود؛ `wav_pcm16_chunks` برای پخش زنده TTS و ذخیره WAV استفاده می‌شود.
+- خطاهای قابل خوانا: `ffmpeg` نصب‌نباشد → `ffmpeg_not_found`؛ `pypdfium2` نصب‌نباشد → `pdfium_not_found`؛ PDF خراب → `invalid_input`.
+---
+## Card 10 و 13 (بخش صوتی): هسته tinyasr و pokka
+تاریخ: 2026-12-25. وضعیت: Completed (بخش voice cloning و cancel در کارت ۱۳ زیر).
+Commits: `9770375` — `card-10,13: add tinyasr STT engine and pokka TTS engine`, `24a20ee` — `card-13: add voice cloning from WAV reference to pokka engine, host and TTS page`
+### دستورها و خروجی واقعی
+```
+$ apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_infrastructure/test_engines_real.py
+14 passed in 15.86s
+$ TINYASR_X86=sse2 apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_infrastructure/test_engines_real.py -k tinyasr
+6 passed, 8 deselected in 12.66s
+```
+### نتیجه
+- tinyasr: partial زنده با `committed`/`provisional`، segments، تعویض بین `en-fa` و `shenava-rizeh-v1.6` با `load` جدید، invalid language/text، cancel حین پردازش و job بعدی. مسیر SSE2 هم با `TINYASR_X86=sse2` تست شد.
+- pokka: TTS فارسی با نرمال‌سازی `fa-text`، `audio_out` با نرخ 24000، `threads` از params، cancel حین تولید، خطای bundle نبود، voice cloning از مرجع WAV (نرخ 24000 مونو، حداکثر ۵ ثانیه) با الزام `voice_consent=true` (تست‌ها: `test_pokka_voice_cloning_from_wav_reference`، `test_pokka_voice_cloning_requires_consent`).
+---
+## Card 11: صفحه STT و میکروفون مرورگر
+تاریخ: 2026-12-25. وضعیت: Completed.
+Commits: `609be02` (host), `30254dc` (UI)
+### فایل‌های ایجادشده
+- `apps/server/avakit/presentation/websocket.py` — `/ws/mic` (پروتکل: `{"type":"start",...}` → `mic://started`، فریم‌های باینری f32le، `end`/`cancel`، سپس رویدادهای job و `mic://closed`)
+- `apps/server/tests/test_presentation/test_ws_mic.py`
+- `apps/web/src/audio/mic.ts` (AudioWorklet + fallback ScriptProcessor)، `hooks/useMicSession.ts`, `hooks/useMicSettings.ts`, `pages/SttPage.tsx`
+### فایل‌های تغییرکرده
+- `apps/server/avakit/application/job_runner.py` (ورودی `live` با `asyncio.Queue` و backpressure؛ `audio_overflow`)، `presentation/routers/jobs.py`, `presentation/websocket.py`
+### دستورها و خروجی واقعی
+```
+$ apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_presentation/test_ws_mic.py
+6 passed in 1.61s
+```
+### نتیجه
+- آپلود فایل صوتی و ضبط میکروفون (`getUserMedia` روی localhost) با ارسال PCM f32 از WebSocket؛ خروجی SRT/TXT/JSON از endpointهای export؛ لغو کار؛ محدودیت‌ها: فریم باینری حداکثر 48000*4 بایت (1 ثانیه @ 48kHz f32)، مجموع حداکثر 16000*60*30*4 بایت، طول فریم باید مضرب ۴ باشد.
+- محدودیت واقعی تأییدشده در تست مرورگر: در محیط headless بدون اجازه میکروفون، `AudioContext` معلق می‌ماند؛ UI با race 300ms برای `ctx.resume()` باعث hang نمی‌شود. تست میکروفون واقعی با اجازه کاربر در مرورگر انجام می‌شود (در این محیط میکروفون وجود ندارد، پس ضبط زنده با صوت خالی تمام شد و job `done` با متن خالی برگشت).
+---
+## Card 12: هسته dpdfnet و صفحه /denoise
+تاریخ: 2026-12-25. وضعیت: Completed.
+Commits: `4eff0a3` (هسته اولیه), `5d294f3` — `card-12: add dpdfnet streaming mode (OnlineSpeechDenoiser)`
+### فایل‌های ایجادشده/تغییرکرده
+- `engines/dpdfnet/src/main.rs`, `engines/dpdfnet/engine.json` (پارامتر `mode`: `offline` (پیش‌فرض) | `streaming`، `attenuation_limit_db`، `threads`)
+- `apps/server/tests/test_infrastructure/test_engines_card2.py` (تست‌های واقعی denoise و streaming)
+- `apps/web/src/pages/DenoisePage.tsx` (پخش A/B، دو waveform، خروجی WAV)
+- `tools/prepare-dpdfnet/` (کارت ۱۸)
+### دستورها و خروجی واقعی
+```
+$ apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_infrastructure/test_engines_card2.py -k dpdfnet
+6 passed
+$ apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_presentation/test_api_card2.py -k "denoise"
+3 passed
+```
+### نتیجه
+- `mode=streaming` از `OnlineSpeechDenoiser` استفاده می‌کند و چند فریم `audio_out` حین پردازش ورودی می‌فرستد؛ `mode=offline` (پیش‌فرض) یک فریم خروجی کامل می‌دهد. خروجی 16 kHz مونو، طول برابر ورودی، SNR پس از حذف نویز > SNR قبل به‌اندازه > 2 dB بهتر (تست `test_dpdfnet_denoises_noisy_audio`).
+- صفحه `/denoise` فایل صوتی را با ffmpeg به ۱۶kHz تبدیل، به هسته می‌فرستد و خروجی WAV را با مقایسه A/B پخش می‌کند.
+- `tools/prepare-dpdfnet` در این محیط بدون نصب `onnx` در venv جدی اجرا نشد (خروجی واقعی در بخش کارت ۱۸).
+---
+## Card 13: هسته pokka و fa-text (و voice cloning)
+تاریخ: 2026-12-25. وضعیت: Completed.
+Commits: `a58fe27` (fa-text), `9770375` (pokka), `24a20ee` (voice cloning)
+### فایل‌های ایجادشده/تغییرکرده
+- `crates/fa-text/**` (۴۲ تست)
+- `engines/pokka/src/main.rs`, `engines/pokka/engine.json` (پارامترهای `voice_clone`, `voice_consent`؛ ورودی اختیاری `{"type":"audio","rate":24000,"channels":1,"optional":true}`)
+- `apps/server/avakit/application/job_runner.py` (`accepts_audio_reference`, `required_accept_types`؛ ورودی مرجع اختیاری حداکثر ۵ ثانیه)
+- `apps/server/tests/test_presentation/test_api_card13.py` (۴ تست host)
+- `apps/web/src/pages/TtsPage.tsx` (بخش «کپی صدا (اختیاری)»)، `lib/params.ts`, `types/api.ts`
+### دستورها و خروجی واقعی
+```
+$ cargo test --offline -p fa-text
+test result: ok. 42 passed; 0 failed
+$ apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_infrastructure/test_engines_real.py -k pokka
+8 passed
+$ apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_presentation/test_api_card13.py
+4 passed in 1.07s
+```
+### نتیجه
+- حداقل ۴۰ تست نرمال‌سازی: 42 تست در `fa-text`.
+- cancel در حین تولید: `test_pokka_engine_cancel_during_synthesis` پاس (همان الگوی `stream_until`).
+- voice cloning از WAV: `MimiEncoder::from_file` + `encode` یک latent ۳۲ بعدی به ازای هر ۸۰ms (1920 نمونه @ 24kHz) می‌سازد؛ `MAX_REFERENCE_SAMPLES = 5 * 24_000`؛ بدون `voice_consent=true` خطای `invalid_input` با نام `voice_consent`. `meta` نتیجه: `voice: "clone"`, `voice_clone: true`, `voice_frames`, `reference_samples`.
+- پذیرش ورودی اختیاری فقط از manifest می‌آید: هسته‌ای که `optional` ندارد ورودی صوتی را رد می‌کند (`test_engine_without_optional_audio_rejects_audio_input`)، ورودی اختیاری مقصد «ارسال به…» نیست (`test_optional_audio_input_is_not_an_artifact_target`) و به ۵ ثانیه محدود می‌شود (`test_optional_audio_reference_is_capped_to_five_seconds`).
+---
+## Card 14: صفحه TTS
+تاریخ: 2026-12-25. وضعیت: Completed.
+Commit: `30254dc` (UI), `24a20ee` (voice cloning در UI)
+### فایل‌های ایجادشده
+- `apps/web/src/pages/TtsPage.tsx`, `apps/web/src/audio/wavPlayer.ts` (`StreamingWavPlayer` که `pcm16_b64` را از رویدادهای `job://audio` پشت‌سرهم پخش می‌کند)
+- `apps/server/avakit/application/job_runner.py`: `on_audio_out` هر تکه را با `wav_pcm16_chunks` به `job://audio` (`pcm16_b64`, `rate`) منتشر می‌کند
+### نتیجه
+- پخش قبل از پایان تولید: رویدادهای `job://audio` به مرورگر می‌رسند و `StreamingWavPlayer` از همان لحظه پخش می‌کند؛ پس از پایان، WAV کامل هم به‌صورت artifact در کتابخانه و دکمه دریافت موجود است.
+- `AudioContext.resume()` با race 300ms (در محیط بدون gesture واقعی مرورگر، AudioContext معلق می‌ماند و UI نباید hang کند).
+- E2E مرورگر (Firefox): صفحه `/tts` هسته `pokka` و مدل `pokka-mini-q8` را از manifest نشان داد؛ job واقعی تولید گفتار فارسی در smoke test مرورگر `status=done` و artifact WAV ساخت (خط 10595 خروجی: `job=4bb9e749-9078-41da-99f9-60d48920b3db | status=done ea3e8ba94cb740dbaca35795244f7fbd None`).
+---
+## Card 15: هسته OCR و صفحه /ocr
+تاریخ: 2026-12-26. وضعیت: Completed (با نصب model pack zip).
+Commits: `4eff0a3` (هسته bina), `609be02` (host PDF میOCR), `30254dc` (صفحه /ocr), و commit نهایی کارت ۱۸ (نصب model pack zip + تست ۱۰ صفحه).
+### فایل‌های ایجادشده/تغییرکرده
+- `engines/bina/src/main.rs`, `engines/bina/engine.json`
+- `apps/server/avakit/application/job_runner.py` (رندر PDF صفحه‌به‌صفحه با `pypdfium2`، تجمیع متن/خطوط با `page`، رویداد `job://progress` با `{page, page_count}`، cancel بین صفحات با حفظ صفحات قبلی)
+- `apps/server/avakit/infrastructure/model_manager.py` (`import_zip`)
+- `apps/server/avakit/presentation/routers/models.py` (`POST /api/models/{engine_id}/{model_id}/import-zip` و `import-zip-upload`)، `presentation/schemas.py` (`ImportModelPackRequest`)
+- `apps/web/src/api/models.ts` (`importModelZip`, `importModelZipUpload`)، `pages/ModelsPage.tsx` (بخش «نصب model pack (فایل zip)»)
+- `apps/server/tests/test_presentation/test_api_card15_ocr.py`، بهبود در `test_model_manager.py` و `test_api_card8.py`
+### دستورها و خروجی واقعی
+```
+$ apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_presentation/test_api_card15_ocr.py
+3 passed in 9.41s
+$ apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_infrastructure/test_model_manager.py -k import_zip
+10 passed, 28 deselected
+$ apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_presentation/test_api_card8.py -k zip
+6 passed, 17 deselected
+```
+### نتیجه
+- نصب model pack: فایل‌های manifest این مدل در ریشه zip یا زیر دقیقاً یک پوشه (مثلاً `microscopy/reader.onnx`)؛ بررسی size/sha256 (و قواعد `.gz`) قبل از قرار گرفتن در جای نهایی؛ در صورت کمبود فایل، پیش از استخراج `invalid_model`؛ memberهای `..` یا مسیر مطلق نادیده گرفته می‌شوند؛ member رمزگذاری‌شده رد می‌شود؛ سقف‌ها: 4096 فایل، 16 GiB مجموع، 8 GiB هر فایل.
+- تست `test_bina_model_installed_from_zip_pack_then_ocr`: بسته zip از ۵ فایل مدل Bina (پوشه `microscopy/`) آپلود، مدل `complete: true` با لایسنس `CC BY-NC 4.0` و `commercial_use: false`، سپس OCR یک PNG بدون `model_dir` صریح موفق و شامل «این یک متن آزمایشی فارسی است.».
+- PDF ده‌صفحه‌ای (`test_ocr_10page_pdf_reports_progress_per_page`): PDF ساخته‌شده با `pypdfium2` از تکرار ۵ باره نمونه دوصفحه‌ای؛ `meta.page_count == 10`، هر ۱۰ صفحه در `lines` با `page` ۱ تا ۱۰؛ ۱۰ رویداد `job://progress` با `page=1..10` و `page_count=10`؛ متن هر دو صفحه ۵ بار.
+- لغو بین صفحات (`test_ocr_10page_pdf_cancel_keeps_previous_pages`): پس از صفحه ۲ درخواست cancel؛ وضعیت `cancelled`، صفحات تمام‌شده در `text` حفظ شدند، تعداد صفحات پردازش‌شده کمتر از ۱۰.
+- محدودیت‌ها: فقط تصاویر PNG/JPEG/WebP/TIFF به هسته می‌روند؛ PDF در host با `pypdfium2` رندر می‌شود (`pdf_render_dpi` پیش‌فرض ۲۰۰، `max_pdf_pages` پیش‌فرض ۲۰۰).
+- صفحه `/ocr` (E2E مرورگر در smoke test): نمایش تصویر با کادر خطوط، متن قابل ویرایش RTL، هشدار ثابت جدول‌ها/نمادها، دریافت متن.
+---
+## Card 16: Router و Pipelines
+تاریخ: 2026-12-25. وضعیت: Completed.
+Commit: `609be02` (host), `30254dc` (UI)
+### فایل‌های ایجادشده/تغییرکرده
+- `apps/server/avakit/infrastructure/pipeline_store.py` (سه preset پیش‌فرض: `denoise→stt`, `ocr→tts`, `stt→tts`؛ migration 3: جداول `settings` و `pipelines`)
+- `apps/server/avkit/application/pipeline_runner.py` (`resolve_step_engine`, `_first_installed_engine`, `run_pipeline`, `start_pipeline_run`, `cancel_pipeline_run`)
+- `apps/server/avakit/presentation/routers/pipelines.py`
+- `apps/web/src/pages/PipelinesPage.tsx`, `components/SendToMenu.tsx`
+### دستورها و خروجی واقعی
+```
+$ apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_presentation/test_api_card17.py -k pipeline
+7 passed
+```
+### نتیجه
+- سه preset پیش‌فرض از manifest ساخته می‌شوند؛ CRUD و اعتبارسنجی؛ اجرای دو مرحله‌ای end-to-end (`test_pipeline_run_two_steps_stt_to_stt`)؛ خطای یک مرحله خروجی مراحل قبلی را حفظ می‌کند (`test_pipeline_failure_keeps_previous_artifacts`)؛ لغو بین مراحل؛ «ارسال به…» از Router بر اساس `accepts`.
+- E2E مرورگر: صفحه `/pipelines` سه preset را نشان داد (`میکروفون → حذف نویز → گفتار به متن`, `تصویر/PDF → تشخیص متن → گفتار`, `گفتار به متن → تبدیل متن به گفتار`).
+---
+## Card 17: تنظیمات و پایداری
+تاریخ: 2026-12-25. وضعیت: Completed.
+Commits: `609be02` (host), `30254dc` (UI), و commit نهایی کارت ۱۸ (رفع باگ logs).
+### فایل‌های ایجادشده/تغییرکرده
+- `apps/server/avakit/infrastructure/settings_store.py` (`KNOWN_KEYS`, `defaults`, `validate_setting`, `public_values`, `public_schema`، reset/set_many)
+- `apps/server/avakit/infrastructure/supervisor.py` (`unload_idle`, `running_engines`, `_engine_env` پاک‌سازی‌شده)
+- `apps/server/avakit/application/job_runner.py` (`ConcurrencyLimiter` قابل تغییر در runtime، `_idle_unload_loop` با tick 0.25s، رویداد `engine://status` با `reason: "idle_unloaded"`)
+- `apps/server/avakit/presentation/routers/settings.py` (`GET/PUT /api/settings`, `POST /api/settings/reset`, `GET /api/system/status`, `GET /api/logs`, `GET /api/logs/{name}`)
+- `apps/web/src/pages/SettingsPage.tsx`, `hooks/useMicSettings.ts`
+- `apps/server/tests/test_presentation/test_api_card17.py`
+### ایراد پیدا شده و رفع شده در این کارت (نهایی)
+- `read_log` در `presentation/routers/settings.py` از `DomainError` و `ErrorCode` استفاده می‌کرد ولی import آن‌ها نبود (ruff F821) → endpoint `/api/logs/{name}` برای نام نامعتبر/ناموجود با `NameError` و HTTP 500 شکست می‌خورد. import اضافه شد و تست‌های `test_logs_list_and_read`, `test_logs_read_errors`, `test_logs_requires_token` اضافه شدند.
+### دستورها و خروجی واقعی
+```
+$ apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_presentation/test_api_card17.py
+35 passed in 7.85s
+$ apps/server/.venv/bin/python -m pytest -q apps/server/tests/test_presentation/test_api_card17.py -k logs
+3 passed, 32 deselected in 2.17s
+```
+### نتیجه
+- unload هسته بیکار پس از ۵ دقیقه (پیش‌فرض `idle_unload_seconds=300`، `0` غیرفعال؛ در تست با مقدار ۱ ثانیه): فرآیند هسته متوقف می‌شود و job بعدی آن را خودکار اجرا می‌کند (`test_idle_unload_stops_engine_and_next_job_restarts`, `test_idle_unload_disabled_with_zero`, `test_idle_unload_not_while_busy`).
+- خروجی واقعی smoke test مرورگر برای idle unload: تنظیم `idle_unload_seconds=1`، سپس `--- engines after idle wait: | running: []`، و job بعدی `status=done` و پروسه جدید `engine-pokka` ساخته شد.
+- SIGTERM: با اجرای یک job سنگین pokka و `kill -TERM` به PID سرور: `engines before SIGTERM: 375481 .../engine-pokka`، `server exited after 2 polls`، `engines after SIGTERM:` خالی، `orphans: 0`، `INFO: Application shutdown complete.`، `Finished server process [367849]`. (تکرار در انتهای کارت ۱۸: `server exited after 2 polls`, `leftover uvicorn/engine procs:` خالی.)
+- threads هر هسته از manifest (`params.threads`) از طریق `load` به هسته می‌رسد؛ مسیر مدل از `/models` یا `model_dir` صریح؛ لاگ‌ها در `<data_dir>/logs/engine-<id>.log`؛ تنظیمات میکروفون (device label، sample rate، language) در `/settings`.
+- رفع‌شده در تست‌ها: concurrency دو job هم‌زمان روی یک هسته (`test_concurrent_jobs_on_same_engine_do_not_interleave`) که قبلاً با `RuntimeError: readexactly() called while another coroutine is already waiting` یکی را `internal` می‌کرد؛ حالا هر هسته یک `asyncio.Lock` دارد و هر دو job موفق‌اند.
+---
+## Card 18: اجرای محلی، مستندات و پذیرش
+تاریخ: 2026-12-26. وضعیت: Completed.
+### فایل‌های ایجادشده/تغییرکرده
+- `crates/engine-sdk/src/cpu.rs` (جدید) و `crates/engine-sdk/src/runtime.rs`، `crates/engine-sdk/src/lib.rs`: بررسی CPU قبل از شروع حلقه پروتکل؛ روی x86_64 بدون AVX2 پیام خوانا روی stderr و خروج با کد 78؛ `AVAKIT_ALLOW_NO_AVX2=1` آن را دور می‌زند.
+- `apps/server/avakit/infrastructure/supervisor.py`: `_new_log_tail` و پیام `engine_start_failed` شامل کد خروج و آخرین خط stderr هسته؛ `_recover_after_crash` (یک restart خودکار پس از crash، مطابق `docs/architecture.md` §۷).
+- `apps/server/avakit/application/job_runner.py`: خطای `ENGINE_CRASHED` دوباره supervisor را kill نمی‌کند (هسته‌ای که خودکار restart شده زنده می‌ماند).
+- `apps/server/avakit/domain/errors.py`: `EngineStartFailedError` دلیل (`reason`) را در `message` هم قرار می‌دهد تا UI آن را نشان دهد.
+- `apps/server/avakit/presentation/routers/notices.py` (جدید) و `apps/server/avakit/main.py`: `GET /api/notices` و `GET /api/notices/file?path=...`.
+- `apps/web/src/pages/NoticesPage.tsx`, `apps/web/src/api/notices.ts`, `apps/web/src/App.tsx`, `components/Layout.tsx`, `types/api.ts`: صفحه `/notices` در منو با نام «لایسنس‌ها».
+- `tools/prepare-dpdfnet/{prepare_dpdfnet.py,requirements.txt,README.md}` (جدید): wrapper دور `fast-dpdfnet optimize --mode t1 --model <baseline.onnx> --output-dir <dir>`.
+- `run.sh`: چاپ داده‌های واقعی داده و آدرس `http://localhost:<port>/#token=<token>` (و راهنمای مرورگر ویندوز روی WSL2).
+- `README.md`, `docs/architecture.md`, `docs/structure.md`, `docs/add-engine.md`: به‌روزرسانی برای model pack، notices، CPU check، صفحه `/notices`، `accepts` اختیاری.
+- تست‌های جدید: `apps/server/tests/test_presentation/test_api_acceptance.py`، `apps/server/tests/test_presentation/test_api_card15_ocr.py`، `apps/server/tests/test_presentation/test_api_card17.py` (logs)، `apps/server/tests/test_infrastructure/test_model_manager.py` (import_zip)، `apps/server/tests/test_presentation/test_api_card8.py` (zip endpoints)، `crates/engine-sdk/src/cpu.rs` (6 unit test).
+### دستورها و خروجی واقعی
+از ریشه `/home/amiram/multi_text`:
+```
+$ cargo fmt --check
+fmt exit=0
+$ cargo clippy --workspace --offline --all-targets -- -D warnings
+clippy exit=0
+$ cargo test --workspace --offline
+test result: ok. 7 passed; 0 failed   (engine-protocol limits)
+test result: ok. 7 passed; 0 failed   (engine-protocol malformed)
+test result: ok. 4 passed; 0 failed   (engine-protocol manifest_tests)
+test result: ok. 4 passed; 0 failed   (engine-protocol roundtrip)
+test result: ok. 11 passed; 0 failed  (engine-sdk lib, شامل cpu::tests)
+test result: ok. 13 passed; 0 failed  (engine-sdk echo_protocol)
+test result: ok. 1 passed; 0 failed   (echo_conformance)
+test result: ok. 42 passed; 0 failed  (fa-text)
+test result: ok. 14 passed; 0 failed  (tinyasr vendored)
+test result: ok. 1 passed; 0 failed  (doc-tests engine_sdk / tinyasr)
+cargo test exit=0
+$ apps/server/.venv/bin/python -m pytest -q
+243 passed in 75.93s (0:01:15)
+pytest exit=0
+$ cd apps/web && npm run lint && npm run build
+lint exit=0
+dist/assets/index-CqDYRAuY.css                  24.51 kB │ gzip:   5.94 kB
+dist/assets/index-TmRrqlMt.js                  360.47 kB │ gzip: 101.51 kB
+✓ built in 237ms
+build exit=0
+```
+اجرای تک‌تک فایل‌های تست پایتون (venv پروژه):
+```
+apps/server/tests/test_domain/test_layering.py: 3 passed in 0.13s
+apps/server/tests/test_infrastructure/test_artifact_store.py: 15 passed in 0.73s
+apps/server/tests/test_infrastructure/test_audio_io.py: 21 passed in 2.29s
+apps/server/tests/test_infrastructure/test_engines_card2.py: 12 passed in 3.89s
+apps/server/tests/test_infrastructure/test_engines_real.py: 14 passed in 15.86s
+apps/server/tests/test_infrastructure/test_model_manager.py: 38 passed in 8.44s
+apps/server/tests/test_infrastructure/test_protocol_client.py: 12 passed in 0.07s
+apps/server/tests/test_infrastructure/test_supervisor.py: 15 passed in 2.82s
+apps/server/tests/test_presentation/test_api.py: 14 passed in 3.75s
+apps/server/tests/test_presentation/test_api_acceptance.py: 8 passed in 1.63s
+apps/server/tests/test_presentation/test_api_card13.py: 4 passed in 1.07s
+apps/server/tests/test_presentation/test_api_card15_ocr.py: 3 passed in 9.41s
+apps/server/tests/test_presentation/test_api_card17.py: 35 passed in 7.85s
+apps/server/tests/test_presentation/test_api_card2.py: 6 passed in 5.49s
+apps/server/tests/test_presentation/test_api_card7.py: 14 passed in 2.30s
+apps/server/tests/test_presentation/test_api_card8.py: 23 passed in 13.37s
+apps/server/tests/test_presentation/test_ws_mic.py: 6 passed in 1.61s
+```
+اجرای واقعی `run.sh` (smoke test این مرحله، `AVAKIT_DATA_DIR=/tmp/avakit_final_smoke AVAKIT_PORT=8797`):
+```
+avakit host: http://localhost:8797
+API token:   smoke-final-123
+data dir:    /tmp/avakit_final_smoke/avakit
+Open:         http://localhost:8797/#token=smoke-final-123
+In a browser on Windows use http://localhost:8797/#token=smoke-final-123 (WSL2 forwards localhost).
+Press Ctrl+C to stop.
+health=200
+notices_no_token=403
+has_notices True components 16 pypdfium2 True 5.16.0 files 37
+first tinyasr (vendored from VoxaLocal commit `8d642644`, based on | GPL-3.0-or-later
+LICENSES/Apache-2.0.txt 11358 '\n                                 Apache License\n '
+spa_notices=200
+['engine-echo.log']
+{"name": "engine-echo.log", "tail": 5, "lines": ["hello log line"], "total_lines": 1}
+server exited after 2 polls
+leftover uvicorn/engine procs:
+```
+اجرای واقعی `tools/prepare-dpdfnet/prepare_dpdfnet.py`:
+```
+$ python3 tools/prepare-dpdfnet/prepare_dpdfnet.py --model ~/avakit-data/models/dpdfnet/dpdfnet_baseline.onnx --fast-dpdfnet ~/fast-dpdfnet/.venv/bin/fast-dpdfnet --output-dir /tmp/dpdfnet-t1 --dry-run
++ /home/amiram/fast-dpdfnet/.venv/bin/fast-dpdfnet optimize --mode t1 --model /home/amiram/avakit-data/models/dpdfnet/dpdfnet_baseline.onnx --output-dir /tmp/dpdfnet-t1
+dry exit=0
+$ python3 tools/prepare-dpdfnet/prepare_dpdfnet.py --model /tmp/nope.onnx --fast-dpdfnet ~/fast-dpdfnet/.venv/bin/fast-dpdfnet
+error: model file not found: /tmp/nope.onnx
+Provide --model /path/to/dpdfnet_baseline.onnx (this script never downloads models).
+missing exit=2
+$ python3 tools/prepare-dpdfnet/prepare_dpdfnet.py --model ~/avakit-data/models/dpdfnet/dpdfnet_baseline.onnx --fast-dpdfnet ~/fast-dpdfnet/.venv/bin/fast-dpdfnet --output-dir /tmp/dpdfnet-t1
+  File "/home/amiram/fast-dpdfnet/.venv/lib/python3.12/site-packages/fast_dpdfnet/graph_opt.py", line 371, in optimize_t1_onnx
+    import onnx
+ModuleNotFoundError: No module named 'onnx'
+error: fast-dpdfnet exited with code 1
+exit=1
+```
+### نتیجه
+- اجرای واقعی `fast-dpdfnet optimize` انجام نشد چون پکیج `onnx` در هیچ‌کدام از venvهای محلی نصب نیست (دریافت آن نیاز به اجازه شما دارد؛ در `tools/prepare-dpdfnet/requirements.txt` ثبت شده). `--dry-run` و بررسی‌های ورودی تست شدند و خود wrapper صحیح است.
+- بررسی CPU: در این سیستم CPU دارای AVX2 است، بنابراین شاخه «بدون AVX2» با ۶ تست واحد Rust (`crates/engine-sdk/src/cpu.rs`) بررسی شد؛ مسیر «خروج با کد 78 + پیام stderr → خطای خوانا در job» با تست `test_engine_start_failure_shows_readable_reason_in_job_error` و `test_engine_cpu_check_exits_with_readable_error` بررسی شد. شبیه‌سازی CPU بدون AVX2 با qemu در این محیط ممکن نبود (qemu نصب نیست).
+- notices داخل برنامه: صفحه `/notices` فهرست ۱۶ جزء `LICENSE_NOTICES.md` (شامل Bina با CC BY-NC 4.0) و ۳۷ فایل لایسنس pypdfium2/PDFium (`LICENSES/*`, `BUILD_LICENSES/*`) را نشان می‌دهد و هر فایل را می‌توان باز کرد؛ فایل‌ها از بسته نصب‌شده `pypdfium2` خوانده می‌شوند و در git کپی نمی‌شوند.
+- crash هسته: `test_killed_idle_engine_is_restarted_by_next_job` (هسته kill شوند، سرور/API پاسخ می‌دهند، job بعدی روی پروسه جدید موفق)، `test_engine_crash_mid_job_errors_job_restarts_once_and_server_stays_up` (job با `engine_crashed` خطا می‌خورد، supervisor یک بار restart می‌کند، job بعدی موفق)، `test_crash_is_detected` در `test_supervisor.py`.
+- افزودن هسته با کپی پوشه: `test_copying_engine_folder_adds_engine_without_restart` (کپی پوشه echo در `data/engines/echo`، `POST /api/engines/scan`، اجرای job روی `echo`).
+- مسیر با حروف فارسی و فاصله: `test_persian_path_with_spaces` (فایل WAV در `tmp/پوشه تست با فاصله/صدای آزمایشی.wav` پردازش شد؛ متن فارسی با نیم‌فاصله ذخیره شد).
+### موارد باقی‌مانده / انجام‌نشده (صادقانه)
+- تأیید شنیداری کیفیت TTS توسط کاربر، و تست میکروفون واقعی مرورگر با اجازه کاربر (در این محیط میکروفون سخت‌افزاری وجود ندارد؛ اتصال WebSocket `/ws/mic` با تست‌های pytest و PCM مصنوعی تأیید شد).
+- اجرای واقعی `fast-dpdfnet optimize --mode t1` نیازمند نصب پکیج `onnx` (و در صورت لزوم `onnxscript`) است که بدون اجازه کاربر انجام نشد.
+- تأیید CI روی GitHub (`ubuntu-latest`) انجام نشد چون remote این محیط به اینترنت دسترسی ندارد؛ همان دستورهای CI محلی اجرا شدند.
+- تست روی CPU واقعی بدون AVX2 انجام نشد (qemu نصب نیست).
+- مرورگر واقعی ویندوز روی `localhost` (WSL2 port forwarding) در این محیط انجام نشد؛ UI در Firefox محلی روی `localhost:8799` تست شد.
+- فایل‌های `docs.zip` (حذف‌شده در git status، مال کاربر)، `AVAKIT_REPAIR_MISSION.md` و `multi_text.zip` توسط تأمین‌کننده تغییر نکرده‌اند.

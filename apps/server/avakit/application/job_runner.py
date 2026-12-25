@@ -26,7 +26,6 @@ from ..domain.engine import EngineDescriptor
 from ..domain.errors import (
     DomainError,
     ErrorCode,
-    ResourceExhaustedError,
 )
 from ..domain.job import Job, JobStatus, new_job_id
 from ..infrastructure.artifact_store import ArtifactStore
@@ -652,7 +651,9 @@ async def run_job_task(
         job.error_code = e.code
         job.error_message = e.message
         log.warning("job %s failed: %s: %s", job.id, e.code, e.message)
-        if e.code in (ErrorCode.ENGINE_CRASHED, ErrorCode.TIMEOUT):
+        if e.code == ErrorCode.TIMEOUT:
+            # A timed-out engine may be stuck: kill it (the next job starts a fresh one).
+            # A crashed engine is already closed and restarted once by the Supervisor.
             await state.supervisor.kill(job.engine_id)
     except Exception as e:  # noqa: BLE001
         job.status = JobStatus.ERROR

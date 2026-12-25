@@ -21,6 +21,7 @@ from .presentation.routers import (
     engines,
     jobs,
     models,
+    notices,
     pipelines,
     settings as settings_router,
     uploads,
@@ -111,6 +112,7 @@ def create_app(
     app.include_router(uploads.router)
     app.include_router(settings_router.router)
     app.include_router(pipelines.router)
+    app.include_router(notices.router)
     app.include_router(ws_router)
 
     @app.get("/api/health")

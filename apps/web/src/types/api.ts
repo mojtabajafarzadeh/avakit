@@ -285,3 +285,28 @@ export interface OcrLine {
   confidence?: number;
   page?: number;
 }
+
+export interface Pypdfium2Licenses {
+  installed: boolean;
+  version: string | null;
+  license?: string | null;
+  home_page?: string | null;
+  note?: string;
+  files: { name: string; size: number }[];
+}
+
+export interface NoticesResponse {
+  notices_dir: string;
+  has_notices_file: boolean;
+  has_license_file: boolean;
+  markdown: string;
+  main_license_preview: string;
+  components: Record<string, string>[];
+  pypdfium2: Pypdfium2Licenses;
+}
+
+export interface NoticeFile {
+  name: string;
+  text: string;
+  size: number;
+}

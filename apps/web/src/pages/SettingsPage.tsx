@@ -91,6 +91,13 @@ export default function SettingsPage() {
       getSystemStatus()
         .then(setStatus)
         .catch(() => undefined);
+      // New engine log files can appear after an engine starts; keep the list fresh.
+      listLogs()
+        .then((res) => {
+          setLogFiles(res.files);
+          setLogDir(res.dir);
+        })
+        .catch(() => undefined);
     }, 2000);
     return () => window.clearInterval(id);
   }, []);

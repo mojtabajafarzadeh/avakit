@@ -1,6 +1,5 @@
 """AudioIO tests: ffmpeg decode/resample and pypdfium2 PDF rendering."""
 import asyncio
-import shutil
 import struct
 import subprocess
 from pathlib import Path

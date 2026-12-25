@@ -1,7 +1,5 @@
 """Presentation tests: FastAPI endpoints + security middleware using the real echo engine."""
-import json
 import time
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -98,7 +96,6 @@ def test_run_big8m_job(client):
 
 
 def test_cancel_job(client):
-    inputs = [{"type": "audio", "path": "/dev/null"} for _ in range(50)]
     r = client.post(
         "/api/jobs",
         headers=H,
@@ -158,7 +155,7 @@ def test_ws_receives_job_events(client):
             headers=H,
             json={"engine_id": "echo", "model_dir": "/tmp", "params": {}, "inputs": [{"type": "text", "text": "رویداد"}]},
         )
-        job_id = r.json()["id"]
+        assert r.status_code == 200, r.text
         events = []
         for _ in range(20):
             ev = ws.receive_json()

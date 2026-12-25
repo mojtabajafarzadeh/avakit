@@ -11,7 +11,7 @@ from fastapi import APIRouter, File, Form, Query, Request, UploadFile
 
 from ...domain.engine import EngineDescriptor, ModelSpec
 from ...domain.errors import DomainError, ErrorCode, InvalidModelError
-from ..schemas import ImportModelRequest, StartDownloadRequest
+from ..schemas import ImportModelPackRequest, ImportModelRequest, StartDownloadRequest
 from ..state import AppState
 
 log = logging.getLogger("avakit.models_api")
@@ -139,12 +139,20 @@ async def import_model_upload(
     """Import one model file uploaded through the browser (for UIs on another OS like Windows)."""
     state: AppState = request.app.state.avakit
     desc, spec = _find_model(state, engine_id, model_id)
-    tmp_dir = state.tmp_dir
+    tmp_path = await _save_upload(upload, state.tmp_dir, _upload_limit(state))
+    try:
+        state.models.import_file(desc, spec.id, file_name, str(tmp_path))
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    return _model_dict(state, desc, spec)
+
+
+async def _save_upload(upload: UploadFile, tmp_dir: Path, limit: int, prefix: str = "model-upload-") -> Path:
+    """Stream an uploaded file to a temp file under tmp_dir, enforcing `limit` bytes."""
     tmp_dir.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix="model-upload-", suffix=".part", dir=str(tmp_dir))
+    fd, tmp_name = tempfile.mkstemp(prefix=prefix, suffix=".part", dir=str(tmp_dir))
     tmp_path = Path(tmp_name)
     total = 0
-    limit = state.settings.max_upload_bytes
     try:
         with open(fd, "wb") as out:
             while True:
@@ -160,7 +168,47 @@ async def import_model_upload(
                 out.write(chunk)
         if total == 0:
             raise DomainError(ErrorCode.INVALID_INPUT, "uploaded file is empty")
-        state.models.import_file(desc, spec.id, file_name, str(tmp_path))
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return tmp_path
+
+
+def _upload_limit(state: AppState) -> int:
+    try:
+        return int(state.settings_store.get("max_upload_bytes") or state.settings.max_upload_bytes)
+    except (TypeError, ValueError):
+        return state.settings.max_upload_bytes
+
+
+@router.post("/models/{engine_id}/{model_id}/import-zip")
+async def import_model_pack(
+    engine_id: str,
+    model_id: str,
+    req: ImportModelPackRequest,
+    request: Request,
+):
+    """Install a model from a zip model pack located at a path on this machine."""
+    state: AppState = request.app.state.avakit
+    desc, spec = _find_model(state, engine_id, model_id)
+    state.models.import_zip(desc, spec.id, req.source_path, max_bytes=_upload_limit(state))
+    return _model_dict(state, desc, spec)
+
+
+@router.post("/models/{engine_id}/{model_id}/import-zip-upload")
+async def import_model_pack_upload(
+    engine_id: str,
+    model_id: str,
+    request: Request,
+    upload: UploadFile = File(alias="file"),
+):
+    """Install a model from a zip model pack uploaded through the browser."""
+    state: AppState = request.app.state.avakit
+    desc, spec = _find_model(state, engine_id, model_id)
+    limit = _upload_limit(state)
+    tmp_path = await _save_upload(upload, state.tmp_dir, limit, prefix="model-pack-")
+    try:
+        state.models.import_zip(desc, spec.id, str(tmp_path), max_bytes=limit)
     finally:
         tmp_path.unlink(missing_ok=True)
     return _model_dict(state, desc, spec)

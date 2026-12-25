@@ -29,7 +29,6 @@ from ..domain.errors import (
 )
 from ..domain.protocol import (
     CANCEL_TIMEOUT_S,
-    DATA_CHANNEL_CAPACITY,
     HELLO_TIMEOUT_S,
     LOAD_TIMEOUT_S,
     PROTOCOL_VERSION,
@@ -56,6 +55,7 @@ class EngineProcess:
     closed: bool = False
     last_used: float = 0.0
     busy: bool = False
+    log_offset: int = 0
 
 
 class Supervisor:
@@ -97,6 +97,10 @@ class Supervisor:
         if not os.access(exec_path, os.X_OK):
             raise EngineStartFailedError(descriptor.id, f"executable not executable: {exec_path}")
         log_path = self.log_dir / f"engine-{descriptor.id}.log"
+        try:
+            log_offset = log_path.stat().st_size
+        except OSError:
+            log_offset = 0
         log_file = open(log_path, "ab")
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -113,7 +117,7 @@ class Supervisor:
             raise EngineStartFailedError(descriptor.id, str(e)) from e
         assert proc.stdout is not None
         ep = EngineProcess(
-            descriptor=descriptor, proc=proc, reader=proc.stdout, log_file=log_file
+            descriptor=descriptor, proc=proc, reader=proc.stdout, log_file=log_file, log_offset=log_offset
         )
         self._processes[descriptor.id] = ep
         return ep
@@ -216,17 +220,41 @@ class Supervisor:
             raise EngineCrashedError(ep.descriptor.id, f"stdout closed (returncode={rc})")
         return frame
 
+    def _new_log_tail(self, ep: EngineProcess, max_chars: int = 600) -> str:
+        """Last non-empty line the engine wrote to its stderr log since it was spawned."""
+        log_path = self.log_dir / f"engine-{ep.descriptor.id}.log"
+        try:
+            with open(log_path, "rb") as f:
+                f.seek(ep.log_offset)
+                data = f.read().decode("utf-8", errors="replace")
+        except OSError:
+            return ""
+        lines = [ln.strip() for ln in data.splitlines() if ln.strip()]
+        if not lines:
+            return ""
+        tail = lines[-1]
+        return tail if len(tail) <= max_chars else tail[:max_chars] + "..."
+
     async def start_engine(self, descriptor: EngineDescriptor) -> EngineProcess:
         """Spawn and complete the hello handshake."""
         existing = self._processes.get(descriptor.id)
-        if existing is not None and existing.proc.returncode is None and not existing.closed:
-            return existing
+        if existing is not None:
+            if existing.proc.returncode is None and not existing.closed:
+                return existing
+            await self._close(existing)
         ep = await self.spawn(descriptor)
         try:
             frame = await self.recv(ep, timeout=self.hello_timeout)
         except (DomainError, asyncio.TimeoutError) as e:
+            returncode = ep.proc.returncode
             await self._close(ep)
-            raise EngineStartFailedError(descriptor.id, f"no hello: {e}") from e
+            reason = f"no hello: {e}"
+            if isinstance(e, EngineCrashedError) and returncode is not None:
+                reason = f"engine exited with code {returncode} before hello"
+            tail = self._new_log_tail(ep)
+            if tail:
+                reason = f"{reason}: {tail}"
+            raise EngineStartFailedError(descriptor.id, reason) from e
         if frame.type != "hello":
             await self._close(ep)
             raise EngineStartFailedError(
@@ -274,6 +302,9 @@ class Supervisor:
         ep.busy = True
         try:
             return await self._load_on(ep, model_id, model_dir, load_params)
+        except EngineCrashedError:
+            await self._recover_after_crash(ep)
+            raise
         finally:
             ep.busy = False
             ep.last_used = time.monotonic()
@@ -362,9 +393,33 @@ class Supervisor:
             return await self._run_job(
                 ep, job_id, params, inputs, on_message, on_audio_out, cancel_event
             )
+        except EngineCrashedError:
+            await self._recover_after_crash(ep)
+            raise
         finally:
             ep.busy = False
             ep.last_used = time.monotonic()
+
+    async def _recover_after_crash(self, ep: EngineProcess) -> None:
+        """One automatic restart after an engine crash (docs/architecture.md §7).
+
+        The crashed process is closed (process group killed) and a fresh process is spawned and
+        handshaken. If the restart itself fails, the failure is logged and the engine is left
+        stopped; the next request tries to start it again. The crashed job still ends with
+        `engine_crashed`.
+        """
+        descriptor = ep.descriptor
+        await self._close(ep)
+        try:
+            await self.start_engine(descriptor)
+            log.info("engine %s restarted automatically after crash", descriptor.id)
+        except DomainError as e:
+            log.warning(
+                "engine %s could not be restarted after crash: %s (%s)",
+                descriptor.id,
+                e.message,
+                e.details or "",
+            )
 
     async def _run_job(
         self,

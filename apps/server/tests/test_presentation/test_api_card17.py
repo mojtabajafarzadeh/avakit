@@ -1,6 +1,5 @@
 """Card 17/16 host tests: settings, uploads, exports, pipelines, engine status, idle unload."""
 import asyncio
-import io
 import json
 import shutil
 import time
@@ -598,3 +597,41 @@ def test_concurrent_jobs_on_same_engine_do_not_interleave(client):
     assert [j["status"] for j in jobs] == ["done", "done"], jobs
     assert sorted(j["text"] for j in jobs) == sorted(["اولین کار", "دومین کار"])
     assert all(j["error_code"] is None for j in jobs)
+
+
+# ---------------------------------------------------------------- logs endpoints (card 17/18)
+def test_logs_list_and_read(client):
+    log_dir = client.app.state.avakit.supervisor.log_dir
+    log_dir.mkdir(parents=True, exist_ok=True)
+    (log_dir / "engine-echo.log").write_text("\n".join(f"line {i}" for i in range(10)) + "\n", encoding="utf-8")
+    r = client.get("/api/logs")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["dir"].endswith("/logs")
+    names = [f["name"] for f in d["files"]]
+    assert "engine-echo.log" in names
+    f = next(x for x in d["files"] if x["name"] == "engine-echo.log")
+    assert f["size"] > 0 and f["modified_at"] > 0
+
+    r = client.get("/api/logs/engine-echo.log?tail=3")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["name"] == "engine-echo.log"
+    assert body["tail"] == 3
+    assert body["total_lines"] == 10
+    assert body["lines"] == ["line 7", "line 8", "line 9"]
+
+
+def test_logs_read_errors(client):
+    r = client.get("/api/logs/bad%20name")
+    assert r.status_code == 400, r.text
+    assert r.json()["code"] == "invalid_request"
+    r = client.get("/api/logs/.hidden")
+    assert r.status_code == 400, r.text
+    r = client.get("/api/logs/does-not-exist.log")
+    assert r.status_code == 404, r.text
+    assert r.json()["code"] == "not_found"
+
+
+def test_logs_requires_token(client):
+    assert client.get("/api/logs", headers={"X-Avakit-Token": ""}).status_code == 403

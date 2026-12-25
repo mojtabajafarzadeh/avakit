@@ -453,3 +453,96 @@ def test_job_explicit_model_dir_still_works(client, srv):
     assert r.status_code == 200
     job = _wait_job(client, r.json()["id"])
     assert job["status"] == "done", job
+
+
+# ---------------------------------------------------------------- model pack (zip) install
+def _zip_bytes(entries: dict[str, bytes]) -> bytes:
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in entries.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_import_zip_from_local_path(client, tmp_path):
+    pack = tmp_path / "m1-pack.zip"
+    pack.write_bytes(_zip_bytes({"weights.bin": BLOB, "sub/vocab.json": BLOB2}))
+    r = client.post(
+        "/api/models/echo/m1/import-zip", json={"source_path": str(pack)}
+    )
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["complete"] is True
+    assert d["state"]["state"] == "installed"
+    assert all(f["verified"] for f in d["files"])
+
+
+def test_import_zip_upload(client):
+    data = _zip_bytes({"m1/weights.bin": BLOB, "m1/sub/vocab.json": BLOB2})
+    r = client.post(
+        "/api/models/echo/m1/import-zip-upload",
+        files={"file": ("m1-pack.zip", data, "application/zip")},
+    )
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["complete"] is True
+    assert all(f["verified"] for f in d["files"])
+
+
+def test_import_zip_upload_rejects_bad_pack_and_keeps_no_tmp(client, tmp_path):
+    r = client.post(
+        "/api/models/echo/m1/import-zip-upload",
+        files={"file": ("bad.zip", b"not a zip", "application/zip")},
+    )
+    assert r.status_code == 400, r.text
+    assert r.json()["code"] == "invalid_input"
+    tmp_dir = client.app.state.avakit.tmp_dir
+    leftover = list(tmp_dir.glob("model-pack-*")) if tmp_dir.is_dir() else []
+    assert leftover == []
+    # model not installed
+    d = client.get("/api/models/echo/m1").json()
+    assert d["complete"] is False
+
+
+def test_import_zip_unknown_engine_and_model(client, tmp_path):
+    pack = tmp_path / "p.zip"
+    pack.write_bytes(_zip_bytes({"weights.bin": BLOB}))
+    r = client.post("/api/models/nope/m1/import-zip", json={"source_path": str(pack)})
+    assert r.status_code == 404
+    assert r.json()["code"] == "engine_not_found"
+    r = client.post("/api/models/echo/nope/import-zip", json={"source_path": str(pack)})
+    assert r.status_code == 400
+    assert r.json()["code"] == "invalid_model"
+
+
+def test_import_zip_requires_token(client, tmp_path):
+    pack = tmp_path / "p.zip"
+    pack.write_bytes(_zip_bytes({"weights.bin": BLOB}))
+    r = client.post(
+        "/api/models/echo/m1/import-zip",
+        headers={"X-Avakit-Token": ""},
+        json={"source_path": str(pack)},
+    )
+    assert r.status_code == 403
+
+
+def test_job_uses_model_installed_from_zip(client, tmp_path):
+    pack = tmp_path / "m1-pack.zip"
+    pack.write_bytes(_zip_bytes({"weights.bin": BLOB, "sub/vocab.json": BLOB2}))
+    r = client.post("/api/models/echo/m1/import-zip", json={"source_path": str(pack)})
+    assert r.status_code == 200, r.text
+    r = client.post(
+        "/api/jobs",
+        headers=H,
+        json={
+            "engine_id": "echo",
+            "params": {},
+            "inputs": [{"type": "text", "text": "سلام", "lang": "fa"}],
+        },
+    )
+    assert r.status_code == 200, r.text
+    j = _wait_job(client, r.json()["id"])
+    assert j["status"] == "done", j

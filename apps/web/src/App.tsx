@@ -2,6 +2,7 @@ import DenoisePage from './pages/DenoisePage';
 import HomePage from './pages/HomePage';
 import LibraryPage from './pages/LibraryPage';
 import ModelsPage from './pages/ModelsPage';
+import NoticesPage from './pages/NoticesPage';
 import OcrPage from './pages/OcrPage';
 import PipelinesPage from './pages/PipelinesPage';
 import SettingsPage from './pages/SettingsPage';
@@ -18,5 +19,6 @@ export default function App() {
   if (path === '/library' || path.startsWith('/library/')) return <LibraryPage />;
   if (path === '/models' || path.startsWith('/models/')) return <ModelsPage />;
   if (path === '/settings' || path.startsWith('/settings/')) return <SettingsPage />;
+  if (path === '/notices' || path.startsWith('/notices/')) return <NoticesPage />;
   return <HomePage />;
 }

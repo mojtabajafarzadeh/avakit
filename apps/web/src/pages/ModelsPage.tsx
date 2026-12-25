@@ -3,6 +3,8 @@ import {
   downloadModel,
   importModel,
   importModelUpload,
+  importModelZip,
+  importModelZipUpload,
   listModels,
 } from '../api/models';
 import Layout from '../components/Layout';
@@ -42,7 +44,9 @@ export default function ModelsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [messages, setMessages] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [pathInputs, setPathInputs] = useState<Record<string, string>>({});
+  const [zipPathInputs, setZipPathInputs] = useState<Record<string, string>>({});
   const fileInputs = useRef<Record<string, HTMLInputElement | null>>({});
+  const zipInputs = useRef<Record<string, HTMLInputElement | null>>({});
 
   const refresh = useCallback(async () => {
     try {
@@ -137,6 +141,45 @@ export default function ModelsPage() {
       await refresh();
     } catch (e) {
       setMessage(key, false, e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleZipPath(m: ModelStatus) {
+    const key = `${m.engine_id}/${m.model_id}`;
+    const source = (zipPathInputs[key] ?? '').trim();
+    if (!source) {
+      setMessage(`zip:${key}`, false, 'مسیر فایل zip را وارد کنید.');
+      return;
+    }
+    setBusy(`zip:${key}`);
+    try {
+      await importModelZip(m.engine_id, m.model_id, source);
+      setMessage(`zip:${key}`, true, 'بسته مدل نصب و تأیید شد.');
+      await refresh();
+    } catch (e) {
+      setMessage(`zip:${key}`, false, e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleZipUpload(m: ModelStatus) {
+    const key = `${m.engine_id}/${m.model_id}`;
+    const input = zipInputs.current[key];
+    const file = input?.files?.[0];
+    if (!file) {
+      setMessage(`zip:${key}`, false, 'ابتدا فایل zip را انتخاب کنید.');
+      return;
+    }
+    setBusy(`zip:${key}`);
+    try {
+      await importModelZipUpload(m.engine_id, m.model_id, file);
+      setMessage(`zip:${key}`, true, 'بسته مدل آپلود، نصب و تأیید شد.');
+      await refresh();
+    } catch (e) {
+      setMessage(`zip:${key}`, false, e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
     }
@@ -339,6 +382,61 @@ export default function ModelsPage() {
                       );
                     })}
                   </div>
+                </div>
+
+                <div className="mt-4 rounded border border-slate-200 bg-slate-50 p-3">
+                  <h3 className="mb-2 text-sm font-semibold">نصب model pack (فایل zip)</h3>
+                  <p className="mb-2 text-xs text-slate-500">
+                    فایل zip باید همه فایل‌های manifest این مدل را داشته باشد (در ریشه یا زیر یک
+                    پوشه). هر فایل قبل از ذخیره با size و sha256 بررسی می‌شود.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      dir="ltr"
+                      placeholder="/path/to/model-pack.zip"
+                      value={zipPathInputs[modelKey] ?? ''}
+                      onChange={(e) =>
+                        setZipPathInputs((p) => ({ ...p, [modelKey]: e.target.value }))
+                      }
+                      className="min-w-56 flex-1 rounded border border-slate-300 px-2 py-1 font-mono text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={busy === `zip:${modelKey}`}
+                      onClick={() => void handleZipPath(m)}
+                      className="rounded border border-slate-300 px-2 py-1 text-xs hover:border-slate-600 disabled:opacity-50"
+                    >
+                      نصب از مسیر zip
+                    </button>
+                    <input
+                      ref={(el) => {
+                        zipInputs.current[modelKey] = el;
+                      }}
+                      type="file"
+                      accept=".zip,application/zip"
+                      className="max-w-56 text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={busy === `zip:${modelKey}`}
+                      onClick={() => void handleZipUpload(m)}
+                      className="rounded border border-slate-300 px-2 py-1 text-xs hover:border-slate-600 disabled:opacity-50"
+                    >
+                      نصب از فایل zip (مرورگر)
+                    </button>
+                  </div>
+                  {messages[`zip:${modelKey}`] && (
+                    <div
+                      className={`mt-2 rounded p-2 text-xs ${
+                        messages[`zip:${modelKey}`].ok
+                          ? 'border border-emerald-300 bg-emerald-50 text-emerald-800'
+                          : 'border border-red-300 bg-red-50 text-red-700'
+                      }`}
+                    >
+                      {messages[`zip:${modelKey}`].text}
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-4 flex flex-wrap items-center gap-2">

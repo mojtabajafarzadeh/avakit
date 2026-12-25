@@ -11,7 +11,7 @@ import logging
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from ..domain.errors import DomainError, ErrorCode
+from ..domain.errors import DomainError
 from ..domain.protocol import PROTOCOL_VERSION
 from .security import token_valid
 from .state import AppState, cancel_job, start_job

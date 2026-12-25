@@ -4,7 +4,6 @@ import asyncio
 import gzip
 import hashlib
 import http.server
-import json
 import threading
 from pathlib import Path
 
@@ -607,3 +606,129 @@ def test_stored_gz_name_stays_compressed(mgr, tmp_path):
     # stored file keeps the gzip bytes (engines like pokka read assets/*.gz directly)
     assert mgr.file_path("eng1", "m1", "assets/en.gz").read_bytes() == gz
     assert fs.sha256 == _sha(gz)
+
+
+# ---------------------------------------------------------------- model pack (zip)
+def _make_zip(path: Path, entries: dict[str, bytes]) -> Path:
+    import zipfile
+
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in entries.items():
+            zf.writestr(name, data)
+    return path
+
+
+def test_import_zip_installs_all_files(tmp_path, mgr):
+    b1 = b"WEIGHTS-" * 100
+    b2 = b'{"vocab": 1}'
+    desc = _descriptor(
+        [
+            {"name": "weights.bin", "sha256": _sha(b1), "size": len(b1)},
+            {"name": "sub/vocab.json", "sha256": _sha(b2), "size": len(b2)},
+        ]
+    )
+    zp = _make_zip(tmp_path / "pack.zip", {"weights.bin": b1, "sub/vocab.json": b2, "README.txt": b"x"})
+    st = mgr.import_zip(desc, "m1", str(zp))
+    assert st.complete and st.installed
+    assert (mgr.models_dir / "eng1" / "m1" / "weights.bin").read_bytes() == b1
+    assert (mgr.models_dir / "eng1" / "m1" / "sub" / "vocab.json").read_bytes() == b2
+    # unknown extra entries are not extracted
+    assert not (mgr.models_dir / "eng1" / "m1" / "README.txt").exists()
+    assert mgr.get_state("eng1", "m1")["state"] == "installed"
+
+
+def test_import_zip_with_leading_folder(tmp_path, mgr):
+    b1 = b"abc" * 50
+    desc = _descriptor([{"name": "w.bin", "sha256": _sha(b1), "size": len(b1)}])
+    zp = _make_zip(tmp_path / "pack.zip", {"my-model/w.bin": b1})
+    st = mgr.import_zip(desc, "m1", str(zp))
+    assert st.complete
+
+
+def test_import_zip_missing_file_rejected_before_extracting(tmp_path, mgr):
+    b1 = b"abc" * 50
+    desc = _descriptor(
+        [
+            {"name": "a.bin", "sha256": _sha(b1), "size": len(b1)},
+            {"name": "b.bin", "sha256": _sha(b1), "size": len(b1)},
+        ]
+    )
+    zp = _make_zip(tmp_path / "pack.zip", {"a.bin": b1})
+    with pytest.raises(DomainError) as ei:
+        mgr.import_zip(desc, "m1", str(zp))
+    assert ei.value.code == ErrorCode.INVALID_MODEL
+    assert "b.bin" in ei.value.message
+    assert not (mgr.models_dir / "eng1" / "m1" / "a.bin").exists()
+
+
+def test_import_zip_bad_hash_rejected(tmp_path, mgr):
+    b1 = b"abc" * 50
+    desc = _descriptor([{"name": "a.bin", "sha256": _sha(b"other"), "size": len(b1)}])
+    zp = _make_zip(tmp_path / "pack.zip", {"a.bin": b1})
+    with pytest.raises(DomainError) as ei:
+        mgr.import_zip(desc, "m1", str(zp))
+    assert ei.value.code == ErrorCode.INVALID_MODEL
+    assert not (mgr.models_dir / "eng1" / "m1" / "a.bin").exists()
+
+
+def test_import_zip_not_a_zip(tmp_path, mgr):
+    desc = _descriptor([{"name": "a.bin", "sha256": _sha(b"x"), "size": 1}])
+    bad = tmp_path / "bad.zip"
+    bad.write_bytes(b"not a zip")
+    with pytest.raises(DomainError) as ei:
+        mgr.import_zip(desc, "m1", str(bad))
+    assert ei.value.code == ErrorCode.INVALID_INPUT
+
+
+def test_import_zip_missing_path(tmp_path, mgr):
+    desc = _descriptor([{"name": "a.bin", "sha256": _sha(b"x"), "size": 1}])
+    with pytest.raises(DomainError) as ei:
+        mgr.import_zip(desc, "m1", str(tmp_path / "nope.zip"))
+    assert ei.value.code == ErrorCode.INVALID_INPUT
+
+
+def test_import_zip_rejects_path_traversal_entries(tmp_path, mgr):
+    b1 = b"abc" * 50
+    desc = _descriptor([{"name": "a.bin", "sha256": _sha(b1), "size": len(b1)}])
+    zp = _make_zip(tmp_path / "pack.zip", {"../../a.bin": b1})
+    with pytest.raises(DomainError) as ei:
+        mgr.import_zip(desc, "m1", str(zp))
+    assert ei.value.code == ErrorCode.INVALID_MODEL
+    assert not (tmp_path / "a.bin").exists()
+
+
+def test_import_zip_size_limit(tmp_path, mgr):
+    b1 = b"abc" * 100
+    desc = _descriptor([{"name": "a.bin", "sha256": _sha(b1), "size": len(b1)}])
+    zp = _make_zip(tmp_path / "pack.zip", {"a.bin": b1})
+    with pytest.raises(DomainError) as ei:
+        mgr.import_zip(desc, "m1", str(zp), max_bytes=10)
+    assert ei.value.code == ErrorCode.RESOURCE_EXHAUSTED
+
+
+def test_import_zip_gz_source_is_decompressed(tmp_path, mgr):
+    plain = b"PLAIN-CONTENT-" * 20
+    gz = gzip.compress(plain)
+    desc = _descriptor(
+        [
+            {
+                "name": "m.bin",
+                "sha256": _sha(gz),
+                "size": len(gz),
+                "uncompressed_sha256": _sha(plain),
+                "uncompressed_size": len(plain),
+            }
+        ]
+    )
+    zp = _make_zip(tmp_path / "pack.zip", {"m.bin": gz})
+    st = mgr.import_zip(desc, "m1", str(zp))
+    assert st.complete
+    assert (mgr.models_dir / "eng1" / "m1" / "m.bin").read_bytes() == plain
+
+
+def test_import_zip_unknown_model(tmp_path, mgr):
+    zp = _make_zip(tmp_path / "pack.zip", {"a.bin": b"1"})
+    desc = _descriptor([{"name": "a.bin", "sha256": _sha(b"1"), "size": 1}])
+    with pytest.raises(DomainError) as ei:
+        mgr.import_zip(desc, "nope", str(zp))
+    assert ei.value.code == ErrorCode.INVALID_MODEL

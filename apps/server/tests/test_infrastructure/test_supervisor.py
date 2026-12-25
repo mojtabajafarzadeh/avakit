@@ -2,7 +2,6 @@
 import asyncio
 import os
 import shutil
-from pathlib import Path
 
 import pytest
 
@@ -196,13 +195,24 @@ def test_audio_out_callback(sup, echo_descriptor):
 def test_crash_is_detected(sup, echo_descriptor):
     async def go():
         ep = await sup.load(echo_descriptor, "echo", "/tmp")
-        os.kill(ep.proc.pid, 9)
+        old_pid = ep.proc.pid
+        os.kill(old_pid, 9)
         await ep.proc.wait()
         with pytest.raises(EngineCrashedError):
             await sup.run_job(ep, "j", {}, [{"type": "text", "text": "x"}])
+        # one automatic restart: a fresh, live process with a new pid
+        cur = sup._processes.get("echo")
+        assert cur is not None and cur is not ep
+        assert cur.proc.pid != old_pid
+        assert cur.proc.returncode is None
+        # the restarted engine is not loaded yet; the next load reuses the restarted process
+        ep2 = await sup.load(echo_descriptor, "echo", "/tmp")
+        assert ep2 is cur
+        res = await sup.run_job(ep2, "j2", {}, [{"type": "text", "text": "y"}])
+        assert res["status"] == "done"
+        await sup.shutdown_all()
 
     asyncio.run(go())
-
 
 def test_missing_executable_fails_to_start(tmp_path, echo_descriptor):
     shutil.copy(os.devnull, echo_descriptor.engine_dir / "engine-echo-placeholder")

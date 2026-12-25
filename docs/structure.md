@@ -1,6 +1,6 @@
 # ساختار پوشه‌ها و مسئولیت ماژول‌ها
 
-هدف این سند، درخت کامل پوشه‌های avakit و مسئولیت هر ماژول است. مسیرهای host بر اساس لایه‌بندی `docs/architecture.md` §3 هستند. این سند فقط طراحی است؛ پوشه‌ها در کارت‌های بعدی ساخته می‌شوند.
+هدف این سند، درخت کامل پوشه‌های avakit و مسئولیت هر ماژول است. مسیرهای host بر اساس لایه‌بندی `docs/architecture.md` §3 هستند. این سند طراحی اولیه است؛ پیاده‌سازی واقعی در کارت‌های ۱ تا ۱۸ انجام شد و وضعیت هر کارت با خروجی واقعی در `docs/progress.md` ثبت شده است.
 
 ```
 multi_text/
@@ -220,7 +220,7 @@ multi_text/
 ## مسئولیت ماژول‌ها
 
 ### Host پایتون (`apps/server/avakit`)
-- **قوائم فعلی (تا کارت ۸):** `routers/engines.py`، `routers/jobs.py`، `routers/artifacts.py` (کتابخانه: list/get/chain/content/delete/send/targets)، `routers/models.py` (list/get/download/import/import-upload)، `websocket.py`، `main.py` (middleware امنیتی Host/Origin/Token، سرو `apps/web/dist` با fallback SPA). `infrastructure/` شامل `registry.py`، `supervisor.py`، `protocol_client.py`، `audio_io.py`، `db.py`، `artifact_store.py`، `model_manager.py` است؛ `application/job_runner.py` شامل `AppState`، `EventHub`، `run_job_task`، `start_job`، `cancel_job`، `send_artifact_to_engine`، `resolve_model_dir`، `effective_params`.
+- **فهرست فعلی (تا کارت ۱۸):** `routers/engines.py`، `routers/jobs.py`، `routers/artifacts.py` (کتابخانه: list/get/chain/content/delete/send/targets)، `routers/models.py` (list/get/download/import/import-upload/import-zip/import-zip-upload)، `routers/uploads.py`، `routers/settings.py` (settings/system status/logs)، `routers/pipelines.py`، `routers/notices.py` (notices لایسنس‌ها)، `websocket.py` (`/ws` و `/ws/mic`)، `main.py` (middleware امنیتی Host/Origin/Token، سرو `apps/web/dist` با fallback SPA). `infrastructure/` شامل `registry.py`، `supervisor.py`، `protocol_client.py`، `audio_io.py`، `db.py`، `artifact_store.py`، `model_manager.py` است؛ `application/job_runner.py` شامل `AppState`، `EventHub`، `run_job_task`، `start_job`، `cancel_job`، `send_artifact_to_engine`، `resolve_model_dir`، `effective_params`.
 - **`presentation/routers/*`**: فقط اعتبارسنجی ورودی JSON (Pydantic)، فراخوانی application، تبدیل خطا به `{code, message}`.
 - **`presentation/websocket.py`**: ارسال رویدادهای `job://partial`, `job://progress`, `job://audio`, `job://result`, `job://done`, `job://cancelled`, `job://error`, `engine://status`, `model://progress`, `artifact://changed` و دریافت PCM میکروفون (`audio_in`) به صورت frame باینری/JSON.
 - **`application/*`**: یک use case برای هر endpoint/GUI action. بدون وابستگی مستقیم به crate هسته‌ها یا کتابخانه‌های inference. ترتیب کارها: اعتبارسنجی → فراخوانی portها → ثبت رویداد.

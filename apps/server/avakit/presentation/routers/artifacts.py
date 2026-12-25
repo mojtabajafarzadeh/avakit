@@ -1,8 +1,6 @@
 """Artifact (Library) endpoints: list, get, content, chain, delete, send-to-engine."""
 from __future__ import annotations
 
-from typing import Any
-
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import FileResponse, Response
 

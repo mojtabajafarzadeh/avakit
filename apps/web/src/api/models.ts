@@ -34,6 +34,46 @@ export function importModel(
   );
 }
 
+export function importModelZip(
+  engineId: string,
+  modelId: string,
+  sourcePath: string,
+): Promise<ModelStatus> {
+  return apiFetch<ModelStatus>(
+    `/api/models/${encodeURIComponent(engineId)}/${encodeURIComponent(modelId)}/import-zip`,
+    { method: 'POST', body: JSON.stringify({ source_path: sourcePath }) },
+  );
+}
+
+async function postModelPackUpload(engineId: string, modelId: string, file: File): Promise<ModelStatus> {
+  const form = new FormData();
+  form.set('file', file, file.name);
+  const res = await fetch(
+    `/api/models/${encodeURIComponent(engineId)}/${encodeURIComponent(modelId)}/import-zip-upload`,
+    { method: 'POST', body: form, headers: tokenHeaders() },
+  );
+  const text = await res.text();
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
+  if (!res.ok) {
+    const d = (data ?? {}) as { code?: string; message?: string };
+    throw new Error(d.message ?? res.statusText);
+  }
+  return data as ModelStatus;
+}
+
+export function importModelZipUpload(
+  engineId: string,
+  modelId: string,
+  file: File,
+): Promise<ModelStatus> {
+  return postModelPackUpload(engineId, modelId, file);
+}
+
 export async function importModelUpload(
   engineId: string,
   modelId: string,

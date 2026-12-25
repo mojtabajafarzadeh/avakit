@@ -35,12 +35,25 @@ cargo build --release --workspace
 ./run.sh
 ```
 This starts the host on `http://127.0.0.1:8765` (override with `AVAKIT_HOST`/`AVAKIT_PORT`) using the project venv
-`apps/server/.venv`, prints a per-session API token, and serves the API. Open the URL in a browser on
+`apps/server/.venv`, prints a per-session API token, and serves the API and the built UI. Open the URL in a browser on
 Windows (WSL2 forwards localhost). Data lives in `~/.local/share/avakit/` (`engines/`, `models/`, `artifacts/`,
-`avakit.db`, `logs/`).
+`uploads/`, `tmp/`, `avakit.db`, `logs/`).
 
-Engines are installed as folders `~/.local/share/avakit/engines/<id>/engine.json` + executable; see
-`docs/add-engine.md`.
+The first page asks for the token printed by `run.sh` (or open `http://localhost:8765/#token=<token>`). The token is
+kept per browser tab (sessionStorage). Every `/api/*` call except `/api/health` requires it; the static UI does not.
+
+Engines are installed as folders `~/.local/share/avakit/engines/<id>/engine.json` + executable and are discovered with
+`POST /api/engines/scan` (the «اسکن مجدد» button) without rebuilding or restarting the host; see `docs/add-engine.md`.
+
+Models are installed on the `/models` page: download from the manifest URL (resumable, SHA-256 verified), import from
+a local path or browser upload per file, or install a zip **model pack** (all files of a model, at the archive root or
+under one top-level folder) for the whole model at once. Nothing is downloaded automatically.
+
+CPU requirement: x86_64 with AVX2. On a CPU without AVX2 each engine exits with code 78 and a readable message
+(`CPU does not support AVX2...`) that is shown as the job error; `AVAKIT_ALLOW_NO_AVX2=1` lets it try anyway.
+
+Notices for all bundled/external components (including PDFium/pypdfium2 licenses) are shown in the app on the
+`/notices` page and in `LICENSE_NOTICES.md`.
 
 ## Tests
 ```bash

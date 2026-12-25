@@ -25,9 +25,15 @@ fi
 export AVAKIT_HOST="$HOST"
 export AVAKIT_PORT="$PORT"
 
+DATA_DIR="$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); from avakit.infrastructure import paths; print(paths.data_root())' "$SERVER_DIR")"
+
 echo "avakit host: http://localhost:${PORT}"
 echo "API token:   ${AVAKIT_TOKEN}"
-echo "data dir:    ${AVAKIT_DATA_DIR:-$HOME/.local/share/avakit}"
+echo "data dir:    ${DATA_DIR}"
+echo "Open:         http://localhost:${PORT}/#token=${AVAKIT_TOKEN}"
+if [ "$(uname -s)" = "Linux" ] && grep -qi microsoft /proc/version 2>/dev/null; then
+  echo "In a browser on Windows use http://localhost:${PORT}/#token=${AVAKIT_TOKEN} (WSL2 forwards localhost)."
+fi
 echo "Press Ctrl+C to stop."
 
 # exec so SIGINT/SIGTERM go straight to uvicorn; its lifespan shutdown closes all engines.
