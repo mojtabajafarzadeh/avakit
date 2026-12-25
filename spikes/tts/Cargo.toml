@@ -1,0 +1,18 @@
+[package]
+name = "spike-tts"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "spike-tts"
+path = "src/main.rs"
+
+[dependencies]
+pokka-core = { git = "https://github.com/bgub/pokka", rev = "13eb32dabc2c258e466e2f7f9c36a4fe9d13f4f0" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
