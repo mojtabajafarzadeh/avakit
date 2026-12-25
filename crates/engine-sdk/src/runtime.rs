@@ -111,17 +111,23 @@ pub fn run<E: Engine + 'static>(mut engine: E) -> i32 {
                                     .current_cancel
                                     .lock()
                                     .unwrap_or_else(|e| e.into_inner());
-                                if let (Some(flag), Some(jid)) = (guard.as_ref(), job_id.as_ref()) {
+                                if let (Some((active_id, flag)), Some(jid)) =
+                                    (guard.as_ref(), job_id.as_ref())
+                                    && active_id == jid
+                                {
                                     flag.store(true, Ordering::SeqCst);
                                     log("engine", &format!("cancel received for job {jid}"));
                                     notified = true;
                                 }
                             }
                             if !notified {
+                                // Either the job is unknown/finished, or `start` has not been
+                                // processed yet; forwarding the Cancel message lets the
+                                // inference thread decide (and log/handle the race).
                                 log(
                                     "engine",
                                     &format!(
-                                        "cancel ignored: job {} unknown or already finished",
+                                        "cancel forwarded: job {} not registered as active yet",
                                         job_id.as_deref().unwrap_or("?")
                                     ),
                                 );
@@ -282,9 +288,34 @@ fn run_inference<E: Engine>(
                 }
             }
             Input::Msg(Message::Shutdown) => break,
-            Input::Msg(Message::Cancel { .. }) => {
-                // Flag already set by the reader; if a job is active the inference loop below
-                // notices via `ctx.is_cancelled()`.
+            Input::Msg(Message::Cancel { job_id }) => {
+                // Normally the flag is already set by the reader. If `cancel` was read before the
+                // inference thread installed the job's flag, or the engine is idle between
+                // inputs, close the job here: set the flag and emit the single `cancelled`.
+                if let Some(ctx) = job.take() {
+                    if job_id.is_empty() || ctx.job_id == job_id {
+                        ctx.mark_cancelled();
+                        send(
+                            &shared.out,
+                            Message::Cancelled {
+                                job_id: ctx.job_id.clone(),
+                            },
+                        );
+                        cancelled_job = Some(ctx.job_id.clone());
+                        clear_cancel(shared);
+                    } else {
+                        log(
+                            "engine",
+                            &format!("cancel ignored: job {job_id} unknown or already finished"),
+                        );
+                        job = Some(ctx);
+                    }
+                } else {
+                    log(
+                        "engine",
+                        &format!("cancel ignored: job {job_id} unknown or already finished"),
+                    );
+                }
             }
             Input::Msg(Message::Load {
                 model_id,
@@ -355,7 +386,7 @@ fn run_inference<E: Engine>(
                 *shared
                     .current_cancel
                     .lock()
-                    .unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&flag));
+                    .unwrap_or_else(|e| e.into_inner()) = Some((job_id.clone(), Arc::clone(&flag)));
                 let ctx = JobContext::new(job_id, flag, shared.out.clone());
                 match engine.start(&ctx, &params) {
                     Ok(()) => {
@@ -366,17 +397,29 @@ fn run_inference<E: Engine>(
                                     job_id: ctx.job_id.clone(),
                                 },
                             );
+                            cancelled_job = Some(ctx.job_id.clone());
                             clear_cancel(shared);
                         } else {
                             job = Some(ctx);
                         }
                     }
                     Err(err) => {
-                        let fatal = err.fatal;
-                        emit_callback_error(&shared.out, Some(&ctx.job_id), err);
-                        clear_cancel(shared);
-                        if fatal {
-                            break;
+                        if ctx.is_cancelled() {
+                            // Cancellation takes precedence over a callback error.
+                            send(
+                                &shared.out,
+                                Message::Cancelled {
+                                    job_id: ctx.job_id.clone(),
+                                },
+                            );
+                            clear_cancel(shared);
+                        } else {
+                            let fatal = err.fatal;
+                            emit_callback_error(&shared.out, Some(&ctx.job_id), err);
+                            clear_cancel(shared);
+                            if fatal {
+                                break;
+                            }
                         }
                     }
                 }

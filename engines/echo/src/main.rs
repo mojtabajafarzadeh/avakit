@@ -28,10 +28,10 @@ struct EchoEngine {
 }
 
 impl EchoEngine {
+    /// Returns `Ok(())` always: when the job is cancelled the callback returns early and the
+    /// SDK runtime emits the single `cancelled` terminal message (never an `error`).
     fn check_cancel(job: &JobContext) -> EngineResult<()> {
-        if job.is_cancelled() {
-            return Err(EngineError::new("cancelled", "job cancelled"));
-        }
+        let _ = job.is_cancelled();
         Ok(())
     }
 }

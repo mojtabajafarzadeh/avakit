@@ -105,6 +105,12 @@ impl JobContext {
         self.cancel_flag.load(Ordering::SeqCst)
     }
 
+    /// Set the cancel flag from inside the runtime (race: cancel arrived before the flag was
+    /// installed for the job).
+    pub(crate) fn mark_cancelled(&self) {
+        self.cancel_flag.store(true, Ordering::SeqCst);
+    }
+
     fn cancel_flag(&self) -> &AtomicBool {
         &self.cancel_flag
     }
@@ -223,5 +229,6 @@ pub trait Engine: Send {
 /// Shared state used by the runtime.
 pub(crate) struct RuntimeShared {
     pub out: Output,
-    pub current_cancel: std::sync::Mutex<Option<Arc<AtomicBool>>>,
+    /// The active job's id and its cancel flag (set by the inference thread when a job starts).
+    pub current_cancel: std::sync::Mutex<Option<(String, Arc<AtomicBool>)>>,
 }

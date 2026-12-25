@@ -1,0 +1,479 @@
+"""ProcessSupervisor: spawn/kill/restart engine sidecars (docs/architecture.md §۷).
+
+Lifecycle of one engine process:
+- spawn with start_new_session=True (own process group), stdin/stdout pipes, stderr to log file;
+- wait for `hello` (timeout HELLO_TIMEOUT_S), validate protocol/id/version against manifest;
+- `load` -> `ready` (timeout LOAD_TIMEOUT_S);
+- one active job at a time: start -> inputs -> end -> result*/terminal;
+- cancel: send `cancel`, wait up to CANCEL_TIMEOUT_S for terminal, else kill+restart and error timeout;
+- shutdown: send `shutdown`, wait SHUTDOWN_TIMEOUT_S, else kill; kill with os.killpg;
+- crash: one automatic restart, then error.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import signal
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+from ..domain.engine import EngineDescriptor
+from ..domain.errors import (
+    DomainError,
+    EngineCrashedError,
+    EngineStartFailedError,
+    ErrorCode,
+)
+from ..domain.protocol import (
+    CANCEL_TIMEOUT_S,
+    DATA_CHANNEL_CAPACITY,
+    HELLO_TIMEOUT_S,
+    LOAD_TIMEOUT_S,
+    PROTOCOL_VERSION,
+    SEND_TIMEOUT_S,
+    SHUTDOWN_TIMEOUT_S,
+)
+from .protocol_client import Frame, FrameError, encode_frame, read_frame, text_payload
+
+log = logging.getLogger("avakit.supervisor")
+
+
+@dataclass
+class EngineProcess:
+    descriptor: EngineDescriptor
+    proc: asyncio.subprocess.Process
+    reader: asyncio.StreamReader
+    stderr_task: asyncio.Task | None = None
+    log_file: Any = None
+    legacy: bool = False
+    restarts: int = 0
+    model_id: str | None = None
+    closed: bool = False
+
+
+class Supervisor:
+    def __init__(
+        self,
+        log_dir: Path,
+        hello_timeout: float = HELLO_TIMEOUT_S,
+        load_timeout: float = LOAD_TIMEOUT_S,
+        cancel_timeout: float = CANCEL_TIMEOUT_S,
+        shutdown_timeout: float = SHUTDOWN_TIMEOUT_S,
+        send_timeout: float = SEND_TIMEOUT_S,
+    ):
+        self.log_dir = Path(log_dir)
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        self.hello_timeout = hello_timeout
+        self.load_timeout = load_timeout
+        self.cancel_timeout = cancel_timeout
+        self.shutdown_timeout = shutdown_timeout
+        self.send_timeout = send_timeout
+        self._processes: dict[str, EngineProcess] = {}
+
+    # ---- process management ----
+    async def spawn(self, descriptor: EngineDescriptor) -> EngineProcess:
+        exec_path = descriptor.exec_path
+        if not exec_path.is_file():
+            raise EngineStartFailedError(descriptor.id, f"executable not found: {exec_path}")
+        if not os.access(exec_path, os.X_OK):
+            raise EngineStartFailedError(descriptor.id, f"executable not executable: {exec_path}")
+        log_path = self.log_dir / f"engine-{descriptor.id}.log"
+        log_file = open(log_path, "ab")
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                str(exec_path),
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=log_file,
+                cwd=str(descriptor.engine_dir),
+                start_new_session=True,
+                env=_engine_env(),
+            )
+        except OSError as e:
+            log_file.close()
+            raise EngineStartFailedError(descriptor.id, str(e)) from e
+        assert proc.stdout is not None
+        ep = EngineProcess(
+            descriptor=descriptor, proc=proc, reader=proc.stdout, log_file=log_file
+        )
+        self._processes[descriptor.id] = ep
+        return ep
+
+    def _kill_group(self, ep: EngineProcess) -> None:
+        if ep.closed or ep.proc.returncode is not None:
+            return
+        try:
+            os.killpg(ep.proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            try:
+                ep.proc.kill()
+            except ProcessLookupError:
+                pass
+
+    async def _close(self, ep: EngineProcess) -> None:
+        if ep.closed:
+            return
+        ep.closed = True
+        if ep.proc.returncode is None:
+            self._kill_group(ep)
+            try:
+                await asyncio.wait_for(ep.proc.wait(), timeout=2.0)
+            except asyncio.TimeoutError:
+                pass
+        if ep.log_file is not None:
+            try:
+                ep.log_file.close()
+            except OSError:
+                pass
+        self._processes.pop(ep.descriptor.id, None)
+
+    async def shutdown(self, engine_id: str) -> None:
+        ep = self._processes.get(engine_id)
+        if ep is None:
+            return
+        if not ep.closed and ep.proc.returncode is None:
+            try:
+                await self.send(ep, {"type": "shutdown"}, timeout=1.0)
+            except (DomainError, OSError):
+                pass
+            try:
+                await asyncio.wait_for(ep.proc.wait(), timeout=self.shutdown_timeout)
+            except asyncio.TimeoutError:
+                self._kill_group(ep)
+                try:
+                    await asyncio.wait_for(ep.proc.wait(), timeout=2.0)
+                except asyncio.TimeoutError:
+                    pass
+        await self._close(ep)
+
+    async def shutdown_all(self) -> None:
+        for engine_id in list(self._processes):
+            await self.shutdown(engine_id)
+
+    async def kill(self, engine_id: str) -> None:
+        ep = self._processes.get(engine_id)
+        if ep is not None:
+            await self._close(ep)
+
+    # ---- protocol I/O ----
+    async def send(
+        self,
+        ep: EngineProcess,
+        header: dict[str, Any],
+        payload: bytes = b"",
+        timeout: float | None = None,
+    ) -> None:
+        assert ep.proc.stdin is not None
+        try:
+            ep.proc.stdin.write(encode_frame(header, payload))
+            await asyncio.wait_for(
+                ep.proc.stdin.drain(),
+                timeout=self.send_timeout if timeout is None else timeout,
+            )
+        except FrameError:
+            raise
+        except (BrokenPipeError, ConnectionResetError, asyncio.TimeoutError) as e:
+            raise EngineCrashedError(ep.descriptor.id, f"write failed: {e}") from e
+
+    async def recv(self, ep: EngineProcess, timeout: float | None = None) -> Frame:
+        try:
+            coro = read_frame(ep.reader)
+            frame = await (asyncio.wait_for(coro, timeout=timeout) if timeout else coro)
+        except asyncio.TimeoutError as e:
+            raise DomainError(ErrorCode.TIMEOUT, "timed out waiting for engine message") from e
+        except FrameError as e:
+            raise DomainError(ErrorCode.PROTOCOL_ERROR, str(e)) from e
+        if frame is None:
+            rc = ep.proc.returncode
+            raise EngineCrashedError(ep.descriptor.id, f"stdout closed (returncode={rc})")
+        return frame
+
+    async def start_engine(self, descriptor: EngineDescriptor) -> EngineProcess:
+        """Spawn and complete the hello handshake."""
+        existing = self._processes.get(descriptor.id)
+        if existing is not None and existing.proc.returncode is None and not existing.closed:
+            return existing
+        ep = await self.spawn(descriptor)
+        try:
+            frame = await self.recv(ep, timeout=self.hello_timeout)
+        except (DomainError, asyncio.TimeoutError) as e:
+            await self._close(ep)
+            raise EngineStartFailedError(descriptor.id, f"no hello: {e}") from e
+        if frame.type != "hello":
+            await self._close(ep)
+            raise EngineStartFailedError(
+                descriptor.id, f"first message was `{frame.type}`, expected `hello`"
+            )
+        h = frame.header
+        if h.get("protocol") != PROTOCOL_VERSION:
+            await self._close(ep)
+            raise DomainError(
+                ErrorCode.PROTOCOL_MISMATCH,
+                f"engine protocol {h.get('protocol')} != host protocol {PROTOCOL_VERSION}",
+            )
+        if h.get("id") != descriptor.id or h.get("version") != descriptor.manifest.version:
+            await self._close(ep)
+            raise DomainError(
+                ErrorCode.PROTOCOL_MISMATCH,
+                f"hello id/version {h.get('id')}/{h.get('version')} != manifest "
+                f"{descriptor.id}/{descriptor.manifest.version}",
+            )
+        return ep
+
+    async def load(
+        self, descriptor: EngineDescriptor, model_id: str, model_dir: str, params: dict | None = None
+    ) -> EngineProcess:
+        """Ensure the engine is running and loaded with `model_id`."""
+        ep = await self.start_engine(descriptor)
+        if ep.model_id == model_id:
+            return ep
+        await self.send(
+            ep,
+            {
+                "type": "load",
+                "model_id": model_id,
+                "model_dir": model_dir,
+                "params": params or {},
+            },
+        )
+        deadline = time.monotonic() + self.load_timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                await self._close(ep)
+                raise DomainError(ErrorCode.TIMEOUT, f"load of `{model_id}` timed out")
+            frame = await self.recv(ep, timeout=remaining)
+            if frame.type == "ready":
+                ep.model_id = model_id
+                return ep
+            if frame.type == "error":
+                h = frame.header
+                raise DomainError(
+                    h.get("code", "model_load_failed"),
+                    h.get("message", "model load failed"),
+                )
+            log.warning("unexpected message during load: %s", frame.header)
+
+    # ---- job execution ----
+    async def run_job(
+        self,
+        ep: EngineProcess,
+        job_id: str,
+        params: dict[str, Any],
+        inputs: list[dict[str, Any]],
+        on_message: Callable[[Frame], Any] | None = None,
+        on_audio_out: Callable[[list[float], int], None] | None = None,
+        cancel_event: asyncio.Event | None = None,
+    ) -> dict[str, Any]:
+        """Run one job synchronously on an engine process.
+
+        `inputs` is an ordered list of input actions:
+          {"type": "audio", "samples": [f32], "rate": 16000, "channels": 1}
+          {"type": "text", "text": "...", "lang": "fa"}
+          {"type": "file", "path": "...", "mime": "image/png"}
+
+        Returns a dict: {"status": "done"|"cancelled"|"error", "result": dict|None,
+        "error_code": str|None, "error_message": str|None, "partial": str, "chunks": [bytes]}
+        Raises DomainError on protocol-level failure (bad frame, engine crash, ...).
+        """
+        import json as _json
+        import struct as _struct
+
+        await self.send(ep, {"type": "start", "job_id": job_id, "params": params or {}})
+        committed = ""
+        provisional = ""
+        chunks: list[bytes] = []
+        acc_text: list[str] = []
+        acc_lists: dict[str, list[Any]] = {}
+        final_result: dict[str, Any] | None = None
+        expected_chunk = 0
+        terminal: dict[str, Any] | None = None
+        cancel_sent = False
+        cancel_deadline: float | None = None
+
+        async def send_inputs() -> None:
+            for item in inputs:
+                if cancel_event is not None and cancel_event.is_set():
+                    return
+                t = item.get("type")
+                if t == "audio":
+                    samples = item.get("samples") or []
+                    payload = _struct.pack(f"<{len(samples)}f", *samples)
+                    await self.send(
+                        ep,
+                        {
+                            "type": "audio_in",
+                            "job_id": job_id,
+                            "rate": item.get("rate", 16000),
+                            "channels": item.get("channels", 1),
+                            "format": "f32le",
+                        },
+                        payload,
+                    )
+                elif t == "text":
+                    await self.send(
+                        ep,
+                        {"type": "text_in", "job_id": job_id, "lang": item.get("lang")}
+                        if item.get("lang")
+                        else {"type": "text_in", "job_id": job_id},
+                        text_payload(item.get("text", "")),
+                    )
+                elif t == "file":
+                    await self.send(
+                        ep,
+                        {
+                            "type": "file_in",
+                            "job_id": job_id,
+                            "path": item["path"],
+                            "mime": item.get("mime"),
+                        },
+                    )
+                else:
+                    raise DomainError(ErrorCode.INVALID_INPUT, f"unknown input type {t!r}")
+            await self.send(ep, {"type": "end", "job_id": job_id})
+
+        input_task = asyncio.create_task(send_inputs())
+        try:
+            while terminal is None:
+                timeout: float | None = None
+                if cancel_deadline is not None:
+                    timeout = max(0.0, cancel_deadline - time.monotonic())
+                    if timeout == 0.0:
+                        raise DomainError(
+                            ErrorCode.TIMEOUT, f"engine did not confirm cancel of `{job_id}` in time"
+                        )
+                if cancel_event is not None and cancel_event.is_set() and not cancel_sent:
+                    cancel_sent = True
+                    cancel_deadline = time.monotonic() + self.cancel_timeout
+                    await self.send(ep, {"type": "cancel", "job_id": job_id})
+                try:
+                    frame = await self.recv(ep, timeout=timeout)
+                except DomainError as e:
+                    if e.code == ErrorCode.TIMEOUT and cancel_deadline is not None:
+                        raise DomainError(
+                            ErrorCode.TIMEOUT, f"engine did not confirm cancel of `{job_id}` in time"
+                        ) from e
+                    raise
+                if on_message is not None:
+                    res = on_message(frame)
+                    if asyncio.iscoroutine(res):
+                        await res
+                t = frame.type
+                if t == "partial":
+                    try:
+                        d = _json.loads(frame.payload.decode("utf-8"))
+                    except (UnicodeDecodeError, _json.JSONDecodeError) as e:
+                        raise DomainError(
+                            ErrorCode.PROTOCOL_ERROR, f"invalid partial payload: {e}"
+                        ) from e
+                    committed += str(d.get("committed", ""))
+                    provisional = str(d.get("provisional", ""))
+                    continue
+                if t == "audio_out":
+                    if frame.header.get("format") != "f32le":
+                        raise DomainError(
+                            ErrorCode.PROTOCOL_ERROR, "audio_out format must be f32le"
+                        )
+                    n = len(frame.payload)
+                    if n % 4 != 0:
+                        raise DomainError(
+                            ErrorCode.PROTOCOL_ERROR, "audio_out payload length not multiple of 4"
+                        )
+                    samples = list(_struct.unpack(f"<{n // 4}f", frame.payload))
+                    if on_audio_out is not None:
+                        on_audio_out(samples, int(frame.header.get("rate", 0)))
+                    continue
+                if t == "progress":
+                    continue
+                if t == "result":
+                    chunk = int(frame.header.get("chunk", 0))
+                    is_final = bool(frame.header.get("final", True))
+                    if chunk != expected_chunk:
+                        raise DomainError(
+                            ErrorCode.PROTOCOL_ERROR,
+                            f"result chunk {chunk} != expected {expected_chunk}",
+                        )
+                    expected_chunk += 1
+                    chunks.append(frame.payload)
+                    if final_result is not None:
+                        raise DomainError(
+                            ErrorCode.PROTOCOL_ERROR, "result chunk after final chunk"
+                        )
+                    try:
+                        part = _json.loads(frame.payload.decode("utf-8"))
+                    except (UnicodeDecodeError, _json.JSONDecodeError) as e:
+                        raise DomainError(
+                            ErrorCode.PROTOCOL_ERROR, f"invalid result payload: {e}"
+                        ) from e
+                    if not isinstance(part, dict):
+                        raise DomainError(
+                            ErrorCode.PROTOCOL_ERROR, "result payload must be a JSON object"
+                        )
+                    # docs/protocol.md §3.3: concatenate `text` across chunks on UTF-8 char
+                    # boundaries, extend `segments`/`lines`, `meta` only from the final chunk.
+                    if isinstance(part.get("text"), str):
+                        acc_text.append(part["text"])
+                    for key in ("segments", "lines"):
+                        if isinstance(part.get(key), list):
+                            acc_lists.setdefault(key, []).extend(part[key])
+                    if is_final:
+                        final_result = {
+                            "text": "".join(acc_text),
+                            "segments": acc_lists.get("segments", []),
+                            "lines": acc_lists.get("lines", []),
+                            "meta": part.get("meta", {}),
+                        }
+                        # Preserve any other top-level fields of the final chunk.
+                        for k, v in part.items():
+                            if k not in final_result:
+                                final_result[k] = v
+                    continue
+                if t == "done":
+                    if final_result is None:
+                        raise DomainError(
+                            ErrorCode.PROTOCOL_ERROR, "done without a final result chunk"
+                        )
+                    terminal = {"status": "done", "result": final_result}
+                elif t == "cancelled":
+                    terminal = {"status": "cancelled"}
+                elif t == "error":
+                    terminal = {
+                        "status": "error",
+                        "error_code": frame.header.get("code", "internal"),
+                        "error_message": frame.header.get("message", ""),
+                        "fatal": bool(frame.header.get("fatal", False)),
+                    }
+                else:
+                    log.warning("unexpected message during job %s: %s", job_id, frame.header)
+        finally:
+            if not input_task.done():
+                input_task.cancel()
+                try:
+                    await input_task
+                except (asyncio.CancelledError, Exception):
+                    pass
+
+        out: dict[str, Any] = {
+            "status": terminal.get("status"),
+            "result": terminal.get("result"),
+            "error_code": terminal.get("error_code"),
+            "error_message": terminal.get("error_message"),
+            "fatal": terminal.get("fatal", False),
+            "partial": committed + provisional,
+            "committed": committed,
+            "provisional": provisional,
+            "chunks": chunks,
+        }
+        return out
+
+
+def _engine_env() -> dict[str, str]:
+    """Minimal, sanitized environment passed to engine processes."""
+    env: dict[str, str] = {}
+    for key in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "XDG_DATA_HOME", "RAYON_NUM_THREADS"):
+        if key in os.environ:
+            env[key] = os.environ[key]
+    return env

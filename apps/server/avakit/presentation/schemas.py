@@ -1,0 +1,43 @@
+"""Pydantic DTOs for the REST API."""
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+
+class TextInput(BaseModel):
+    type: Literal["text"] = "text"
+    text: str
+    lang: str | None = None
+
+
+class AudioInput(BaseModel):
+    type: Literal["audio"] = "audio"
+    path: str
+    rate: int = 16000
+    channels: int = 1
+
+
+class FileInput(BaseModel):
+    type: Literal["file"] = "file"
+    path: str
+    mime: str | None = None
+
+
+class JobInput(BaseModel):
+    type: Literal["text", "audio", "file"]
+    text: str | None = None
+    path: str | None = None
+    lang: str | None = None
+    rate: int | None = None
+    channels: int | None = None
+    mime: str | None = None
+
+
+class StartJobRequest(BaseModel):
+    engine_id: str = Field(min_length=1)
+    model_id: str | None = None
+    model_dir: str | None = None
+    params: dict[str, Any] = Field(default_factory=dict)
+    inputs: list[JobInput] = Field(default_factory=list)

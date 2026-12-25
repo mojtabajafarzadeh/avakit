@@ -1,0 +1,10 @@
+[project]
+name = "avakit-server"
+version = "0.1.0"
+description = "avakit Python host: FastAPI + WebSocket + SQLite"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"

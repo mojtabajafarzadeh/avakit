@@ -1,0 +1,230 @@
+"""Integration tests: Python Supervisor talking Engine Protocol v1 to the real engines/echo binary."""
+import asyncio
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+from avakit.domain.errors import DomainError, ErrorCode, EngineCrashedError, EngineStartFailedError
+from avakit.infrastructure.registry import EngineRegistry
+from avakit.infrastructure.supervisor import Supervisor
+
+
+@pytest.fixture()
+def sup(tmp_path):
+    return Supervisor(log_dir=tmp_path / "logs", hello_timeout=5, load_timeout=10, cancel_timeout=3, shutdown_timeout=2)
+
+
+def test_registry_discovers_and_validates(tmp_path, echo_engine_dir):
+    reg = EngineRegistry(tmp_path / "engines")
+    engines = reg.scan()
+    assert "echo" in engines
+    d = reg.get("echo")
+    assert d.manifest.kind == "stt"
+    assert d.manifest.version == "0.1.0"
+    assert d.to_dict()["default_model"] is None
+
+
+def test_registry_skips_invalid_manifest(tmp_path, echo_engine_dir):
+    bad = tmp_path / "engines" / "broken"
+    bad.mkdir(parents=True)
+    (bad / "engine.json").write_text("{not json", encoding="utf-8")
+    bad2 = tmp_path / "engines" / "badproto"
+    bad2.mkdir(parents=True)
+    (bad2 / "engine.json").write_text(
+        '{"protocol": 2, "id": "badproto", "version": "1", "kind": "stt", "exec": "x"}',
+        encoding="utf-8",
+    )
+    reg = EngineRegistry(tmp_path / "engines")
+    engines = reg.scan()
+    assert set(engines) == {"echo"}
+    assert "broken" in reg.errors()
+    assert "badproto" in reg.errors()
+    with pytest.raises(DomainError) as ei:
+        reg.get("broken")
+    assert ei.value.code == ErrorCode.ENGINE_NOT_FOUND
+
+
+def test_hello_and_shutdown(sup, echo_descriptor):
+    async def go():
+        ep = await sup.start_engine(echo_descriptor)
+        assert ep.proc.returncode is None
+        await sup.shutdown("echo")
+        assert ep.proc.returncode == 0
+
+    asyncio.run(go())
+
+
+def test_load_ready(sup, echo_descriptor):
+    async def go():
+        ep = await sup.load(echo_descriptor, "echo", "/tmp")
+        assert ep.model_id == "echo"
+        await sup.shutdown("echo")
+
+    asyncio.run(go())
+
+
+def test_job_text_echo(sup, echo_descriptor):
+    async def go():
+        ep = await sup.load(echo_descriptor, "echo", "/tmp")
+        res = await sup.run_job(
+            ep,
+            "job-1",
+            {},
+            [{"type": "text", "text": "سلام دنیا", "lang": "fa"}],
+        )
+        assert res["status"] == "done"
+        assert res["result"]["text"] == "سلام دنیا"
+        assert res["partial"] == "سلام دنیا"
+        await sup.shutdown("echo")
+
+    asyncio.run(go())
+
+
+def test_job_audio_summary(sup, echo_descriptor):
+    async def go():
+        ep = await sup.load(echo_descriptor, "echo", "/tmp")
+        res = await sup.run_job(
+            ep,
+            "job-a",
+            {},
+            [
+                {"type": "audio", "samples": [0.0] * 1600, "rate": 16000, "channels": 1},
+                {"type": "audio", "samples": [0.0] * 1600, "rate": 16000, "channels": 1},
+            ],
+        )
+        assert res["status"] == "done"
+        assert res["result"]["meta"]["audio_frames"] == 2
+        assert res["result"]["meta"]["audio_samples"] == 3200
+        await sup.shutdown("echo")
+
+    asyncio.run(go())
+
+
+def test_two_consecutive_jobs(sup, echo_descriptor):
+    async def go():
+        ep = await sup.load(echo_descriptor, "echo", "/tmp")
+        r1 = await sup.run_job(ep, "j1", {}, [{"type": "text", "text": "یک"}])
+        r2 = await sup.run_job(ep, "j2", {}, [{"type": "text", "text": "دو"}])
+        assert r1["result"]["text"] == "یک"
+        assert r2["result"]["text"] == "دو"
+        await sup.shutdown("echo")
+
+    asyncio.run(go())
+
+
+def test_cancel_running_job(sup, echo_descriptor):
+    async def go():
+        ep = await sup.load(echo_descriptor, "echo", "/tmp")
+        cancel = asyncio.Event()
+
+        async def set_cancel_later():
+            await asyncio.sleep(0.2)
+            cancel.set()
+
+        asyncio.create_task(set_cancel_later())
+        inputs = [
+            {"type": "audio", "samples": [0.0] * 1600, "rate": 16000, "channels": 1}
+            for _ in range(50)
+        ]
+        res = await sup.run_job(ep, "job-c", {"delay_ms": 100}, inputs, cancel_event=cancel)
+        assert res["status"] == "cancelled"
+        # engine still usable for next job
+        r2 = await sup.run_job(ep, "job-after", {}, [{"type": "text", "text": "بعد"}])
+        assert r2["status"] == "done"
+        assert r2["result"]["text"] == "بعد"
+        await sup.shutdown("echo")
+
+    asyncio.run(go())
+
+
+def test_job_error_invalid_mode(sup, echo_descriptor):
+    async def go():
+        ep = await sup.load(echo_descriptor, "echo", "/tmp")
+        res = await sup.run_job(ep, "j-bad", {"mode": "nope"}, [])
+        assert res["status"] == "error"
+        assert res["error_code"] == "invalid_input"
+        await sup.shutdown("echo")
+
+    asyncio.run(go())
+
+
+def test_result_over_64kb(sup, echo_descriptor):
+    async def go():
+        ep = await sup.load(echo_descriptor, "echo", "/tmp")
+        res = await sup.run_job(ep, "j-64k", {"mode": "big64k"}, [])
+        assert res["status"] == "done"
+        assert len(res["result"]["text"].encode("utf-8")) > 65536
+        await sup.shutdown("echo")
+
+    asyncio.run(go())
+
+
+def test_result_over_8mb_chunked(sup, echo_descriptor):
+    async def go():
+        ep = await sup.load(echo_descriptor, "echo", "/tmp")
+        res = await sup.run_job(ep, "j-8m", {"mode": "big8m"}, [])
+        assert res["status"] == "done"
+        assert len(res["chunks"]) >= 2
+        assert all(len(c) <= 8_388_608 for c in res["chunks"])
+        assert len(res["result"]["text"]) == 4_500_000
+        await sup.shutdown("echo")
+
+    asyncio.run(go())
+
+
+def test_audio_out_callback(sup, echo_descriptor):
+    async def go():
+        # echo never emits audio_out, so we only check the callback is wired (no calls).
+        ep = await sup.load(echo_descriptor, "echo", "/tmp")
+        got = []
+        res = await sup.run_job(
+            ep,
+            "j",
+            {},
+            [{"type": "audio", "samples": [1.0] * 4, "rate": 16000, "channels": 1}],
+            on_audio_out=lambda samples, rate: got.append((samples, rate)),
+        )
+        assert res["status"] == "done"
+        assert got == []
+        await sup.shutdown("echo")
+
+    asyncio.run(go())
+
+
+def test_crash_is_detected(sup, echo_descriptor):
+    async def go():
+        ep = await sup.load(echo_descriptor, "echo", "/tmp")
+        os.kill(ep.proc.pid, 9)
+        await ep.proc.wait()
+        with pytest.raises(EngineCrashedError):
+            await sup.run_job(ep, "j", {}, [{"type": "text", "text": "x"}])
+
+    asyncio.run(go())
+
+
+def test_missing_executable_fails_to_start(tmp_path, echo_descriptor):
+    shutil.copy(os.devnull, echo_descriptor.engine_dir / "engine-echo-placeholder")
+    # remove the real binary
+    (echo_descriptor.engine_dir / "engine-echo").unlink()
+    sup = Supervisor(log_dir=tmp_path / "logs")
+
+    async def go():
+        with pytest.raises(EngineStartFailedError):
+            await sup.start_engine(echo_descriptor)
+
+    asyncio.run(go())
+
+
+def test_shutdown_all_kills_children(tmp_path, echo_descriptor):
+    async def go():
+        sup = Supervisor(log_dir=tmp_path / "logs")
+        ep = await sup.load(echo_descriptor, "echo", "/tmp")
+        pid = ep.proc.pid
+        await sup.shutdown_all()
+        assert ep.proc.returncode == 0
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    asyncio.run(go())

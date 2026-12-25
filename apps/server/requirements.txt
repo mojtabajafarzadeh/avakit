@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+websockets
+pydantic
+pydantic-settings
+python-multipart
+aiofiles
+httpx
+pytest
+pytest-asyncio
