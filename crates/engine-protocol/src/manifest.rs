@@ -175,6 +175,14 @@ impl EngineManifest {
         Ok(())
     }
 
+    /// The artifact types this engine accepts (from `accepts[].type`), e.g. `audio`, `image`.
+    pub fn accept_types(&self) -> Vec<&str> {
+        self.accepts
+            .iter()
+            .filter_map(|a| a.get("type").and_then(serde_json::Value::as_str))
+            .collect()
+    }
+
     /// The default model id, if any (first with `default: true`, else the first model).
     pub fn default_model_id(&self) -> Option<&str> {
         self.models

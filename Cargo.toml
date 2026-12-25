@@ -9,6 +9,7 @@ members = [
     "engines/pokka",
     "engines/dpdfnet",
     "engines/bina",
+    "tools/engine-conformance",
 ]
 exclude = [
     "spikes/stt",

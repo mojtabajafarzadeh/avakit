@@ -311,6 +311,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-conformance"
+version = "0.1.0"
+dependencies = [
+ "engine-protocol",
+ "serde_json",
+]
+
+[[package]]
 name = "engine-dpdfnet"
 version = "0.1.0"
 dependencies = [

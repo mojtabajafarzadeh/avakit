@@ -27,6 +27,8 @@ struct EchoEngine {
     file_calls: usize,
 }
 
+// Jobs are tracked only by the SDK runtime; the engine keeps no per-job resources.
+
 impl EchoEngine {
     /// Returns `Ok(())` always: when the job is cancelled the callback returns early and the
     /// SDK runtime emits the single `cancelled` terminal message (never an `error`).

@@ -275,3 +275,65 @@ exit=0
 - تأیید CI واقعی روی GitHub (`ubuntu-latest`) انجام نشد چون ریپو remote ندارد و workflow فقط به‌صورت YAML معتبر است (اجرای محلی دستورها انجام شد).
 - `apps/web/package-lock.json` هنگام اولین `npm install` ساخته می‌شود (نیاز به دانلود npm).
 - UI کامل (صفحات STT/Denoise/TTS/OCR/...) در کارت‌های ۱۱، ۱۴، ۱۵، ۱۶ و ۱۸ خواهد آمد؛ فعلاً اسکلت و نمایش فهرست هسته‌ها است.
+
+---
+
+## Card 6: ابزار `tools/engine-conformance`
+
+تاریخ: 2026-12-25. وضعیت: Completed.
+
+### هدف
+ابزار CLI برای spawn واقعی هر هسته و اجرای ۱۰ سناریوی اجباری `docs/protocol.md` §۱۴: `engine-conformance --manifest path/to/engine.json`.
+
+### فایل‌های ایجادشده
+- `tools/engine-conformance/Cargo.toml` (وابستگی فقط `engine-protocol` و `serde_json` از کش)
+- `tools/engine-conformance/src/lib.rs` — `run_scenarios(cfg, only)` و `Outcome`
+- `tools/engine-conformance/src/main.rs` — CLI با گزینه‌های `--manifest`، `--model-id`، `--model-dir`، `--load-params`، `--params`، `--cancel-params`، `--big64k-params`، `--big8m-params`، `--input-file`، `--text`، `--timeout`، `--only`
+- `tools/engine-conformance/src/harness.rs` — Process/Session، watchdog timeout، `InputKind` (audio/text/file)، `audio_in`/`text_in`/`file_in` helpers
+- `tools/engine-conformance/src/scenario_load.rs` (تست ۱)
+- `tools/engine-conformance/src/scenario_job.rs` (تست ۲)
+- `tools/engine-conformance/src/scenario_cancel.rs` (تست ۳ و ۴)
+- `tools/engine-conformance/src/scenario_bad_input.rs` (تست ۵)
+- `tools/engine-conformance/src/scenario_shutdown.rs` (تست ۶)
+- `tools/engine-conformance/src/scenario_large_result_64kb.rs` (تست ۷)
+- `tools/engine-conformance/src/scenario_large_result_8mb.rs` (تست ۸)
+- `tools/engine-conformance/src/scenario_cancel_streaming.rs` (تست ۹)
+- `tools/engine-conformance/src/scenario_bidirectional_bulk.rs` (تست ۱۰)
+- `tools/engine-conformance/tests/echo_conformance.rs` — تست `cargo test` که همه ۱۰ سناریو را روی `engine-echo` اجرا می‌کند
+
+### فایل‌های تغییرکرده
+- `crates/engine-protocol/src/manifest.rs` — افزودن `EngineManifest::accept_types()` (هم‌نام با پیاده‌سازی Python)
+- `crates/engine-sdk/src/runtime.rs` — مسیر «لغو پیش از پردازش ورودی بعدی» حالا `engine.cancel(ctx)` را صدا می‌زند؛ لاگ گمراه‌کننده `cancel ignored` پس از لغو موفق حذف شد
+- `engines/echo/src/main.rs` — پاکسازی جزئی
+- `Cargo.toml`/`Cargo.lock` — افزودن `tools/engine-conformance` به workspace
+
+### دستورها و خروجی واقعی
+اجرا روی echo (build debug):
+```
+$ ./target/debug/engine-conformance --manifest /tmp/conf_echo/engine.json --model-id echo --model-dir /tmp --cancel-params '{"delay_ms":100}' --timeout 30
+PASS  1. load: hello ok (protocol=1, id=echo, version=0.1.0); ready ok (output_rate=None)
+PASS  2. job: job done: 1 result frame(s), result text chars=47, input kind=Audio; second job also done
+PASS  3. cancel: exactly one `cancelled` in 0.102s; next job done without restart
+PASS  4. cancel finished/unknown: cancels for finished/unknown jobs produced no protocol reply; next job done
+PASS  5. bad input: unknown_type + protocol_error (invalid JSON), fatal protocol_error for header/payload over limit; fresh engine job ok
+PASS  6. shutdown: shutdown -> exit code 0 in 0.020s
+PASS  7. result > 64KB: result payload 80075 bytes (> 64KB), 1 frame(s), text chars=40000, header stayed small
+PASS  8. result > 8MB: 2 chunks, last final=true, reconstruction 4500000 chars matches meta.chars=4500000
+PASS  9. cancel during streaming: cancel during streaming (streaming messages observed=true) -> exactly one `cancelled` in 0.102s; next job done on same process
+PASS  10. bulk bidirectional: 300 audio_in frames (480000 samples) sent while 300 partial + 300 progress + 0 audio_out received; result received; no deadlock
+SUMMARY passed=10 failed=0 skipped=0
+exit=0
+```
+تست workspace:
+```
+$ cargo test --offline -p engine-conformance
+test echo_passes_all_conformance_scenarios ... ok
+test result: ok. 1 passed; 0 failed
+$ cargo fmt --check        exit=0
+$ cargo clippy --workspace --offline --all-targets -- -D warnings   exit=0
+$ cargo test --workspace --offline   exit=0
+```
+### نتیجه
+- `engines/echo` همه ۱۰ تست conformance را پاس می‌کند.
+- تست ۷ (نتیجه > 64KB: 80,075 بایت در payload، هدر کوچک) و تست ۸ (نتیجه > 8MB: ۲ chunk پیوسته، `final` فقط در آخری) پاس شدند.
+- برای هسته‌های واقعی (tinyasr/pokka/dpdfnet/bina) این ابزار قابل اجراست، ولی تست‌های ۷ و ۸ به پارامترهای خروجی بزرگ مخصوص هر هسته نیاز دارند (`--big64k-params`/`--big8m-params`) و تست‌های ۹ و ۱۰ فقط هسته‌های audio دارند.

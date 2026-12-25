@@ -320,7 +320,7 @@ fn run_inference<E: Engine>(
                         );
                         job = Some(ctx);
                     }
-                } else {
+                } else if cancelled_job.as_deref() != Some(job_id.as_str()) {
                     log(
                         "engine",
                         &format!("cancel ignored: job {job_id} unknown or already finished"),
@@ -454,14 +454,7 @@ fn run_inference<E: Engine>(
 
                 // If cancelled before processing this input, close the job now.
                 if ctx.is_cancelled() {
-                    send(
-                        &shared.out,
-                        Message::Cancelled {
-                            job_id: ctx.job_id.clone(),
-                        },
-                    );
-                    cancelled_job = Some(ctx.job_id.clone());
-                    clear_cancel(shared);
+                    close_cancelled(engine, &ctx, shared, &mut cancelled_job);
                     job = None;
                     continue;
                 }
