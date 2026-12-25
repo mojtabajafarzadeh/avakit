@@ -22,12 +22,16 @@
 |---|---:|---|---|
 | `en-fa.tzf.gz` | 30,111,631 | `026ec5da9f9eede7619f2c18e1fe2766a389dd6368f998572d2edc7cb9e36411` | https://raw.githubusercontent.com/amirrezamortazavifard/VoxaLocal/8d642644def2aa88ed47908db3bb71163f25b207/models/en-fa.tzf.gz |
 | `en-fa.tzf` (پس از gunzip) | 34,619,127 | `35464d05b0f542c898a1194fb7d5abcb99f2743760abcf4dc48934e08a0583c8` | — (باز شده از بالا؛ magic `TZF3`) |
-| `silero_vad.onnx.gz` | 1,936,861 | `4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13` | https://raw.githubusercontent.com/amirrezamortazavifard/VoxaLocal/8d642644def2aa88ed47908db3bb71163f25b207/models/silero_vad.onnx.gz |
-| `silero_vad.onnx` (پس از gunzip) | 2,204,103 | `f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31` | — |
+| `silero_vad.onnx.gz` (سازگار با tinyasr — در `src-tauri/models/`) | 1,945,092 | `cf8770c9376f65ffb8c6667bbca0edb993d9768902b3a0200b1041bcb16adaa4` | https://raw.githubusercontent.com/amirrezamortazavifard/VoxaLocal/8d642644def2aa88ed47908db3bb71163f25b207/src-tauri/models/silero_vad.onnx.gz (همان فایل در `https://raw.githubusercontent.com/dkaraush/tinyasr/42d8e11e13653f73c99978521de1c5dd145d0332/models/silero_vad.onnx.gz` و در `~/VoxaLocal` commit `e7a7268b`) |
+| `silero_vad.onnx` (پس از gunzip، سازگار با tinyasr) | 2,327,524 | `1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3` | — |
+| `silero_vad.onnx.gz` نسخه `models/` VoxaLocal (**سازگار نیست** با tinyasr) | 1,936,861 | `4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13` | https://raw.githubusercontent.com/amirrezamortazavifard/VoxaLocal/8d642644def2aa88ed47908db3bb71163f25b207/models/silero_vad.onnx.gz |
+| `silero_vad.onnx` از gz بالا (**سازگار نیست** — خروجی spox با نام تنسورهای `16k/...`؛ tinyasr در `vad.rs` نام‌های `If_0_then_branch__Inline_0__...` را می‌جوید و خطای `silero_vad.onnx: weights not found (Silero VAD v5 expected)` می‌دهد) | 2,204,103 | `f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31` | — |
 | `shenava-rizeh-v1.6.tzf` | 34,619,127 | `df181fd7664592c013d0b8346f41331be16c50ddc7ddea8c38bbc3abe9965fc1` | https://huggingface.co/Reza2kn/Shenava-Rizeh-v1.6/resolve/ba40e475ebb59484ef5ffbfdd7cb030848525e34/shenava-rizeh-v1.6.tzf (sha HF: `ba40e475ebb59484ef5ffbfdd7cb030848525e34`) — یا https://raw.githubusercontent.com/amirrezamortazavifard/VoxaLocal/8d642644def2aa88ed47908db3bb71163f25b207/models/shenava-rizeh-v1.6.tzf |
-| `silero_vad.onnx` نسخه HF Shenava | 2,204,103 | `f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31` | https://huggingface.co/Reza2kn/Shenava-Rizeh-v1.6/resolve/ba40e475ebb59484ef5ffbfdd7cb030848525e34/silero_vad.onnx |
+| `silero_vad.onnx` نسخه HF Shenava (**سازگار نیست** با tinyasr؛ همان `f6f4407b...`) | 2,204,103 | `f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31` | https://huggingface.co/Reza2kn/Shenava-Rizeh-v1.6/resolve/ba40e475ebb59484ef5ffbfdd7cb030848525e34/silero_vad.onnx |
 
-نکته: حجم `en-fa.tzf` بازشده دقیقاً همان 34,619,127 بایت PLAN است. hash فایل gz با git blob در `dkaraush/tinyasr` (`7e05ada18689b74815f301c02157c898bbd855a5`) یکی است.
+نکته: حجم `en-fa.tzf` بازشده دقیقاً همان 34,619,127 بایت PLAN است.
+نکته VAD (تأییدشده در کارت ۱، `docs/spikes.md`): فقط `src-tauri/models/silero_vad.onnx.gz` (`cf8770c9...` → `1a153a22...`) با tinyasr vendored کار می‌کند؛ فایل `models/silero_vad.onnx.gz` و فایل HF Shenava با ساختار تنسور متفاوت خطا می‌دهند. URL فایل `models/en-fa.tzf.gz` همچنان همان `026ec5da...` است.
+ hash فایل gz با git blob در `dkaraush/tinyasr` (`7e05ada18689b74815f301c02157c898bbd855a5`) یکی است.
 
 ### TTS (pokka HF `bgub/pokka`, revision `b446ce463298e0b45565b8885c6ab5d74b5e141e`)
 

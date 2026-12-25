@@ -244,7 +244,7 @@ CREATE TABLE artifacts(
   - `Event::{Commit(Vec<Word>), Partial { open: Vec<Word>, tail: Vec<Word> }, Language(String), Eou { at, p }}`
   - `SAMPLE_RATE = 16_000`، `DEFAULT_BEAM = 4`.
 - نکته مهم: در HEAD فعلی upstream (`39021c53...`) امضاها به تک‌زبانه تغییر کرده‌اند؛ طبق تصمیم شما به آن ارتقا نمی‌دهیم.
-- مدل‌ها: `en-fa.tzf` (۳۴٬۶۱۹٬۱۲۷ بایت، sha256 `35464d05...`) و `shenava-rizeh-v1.6.tzf` (۳۴٬۶۱۹٬۱۲۷ بایت، sha256 `df181fd7...`) و `silero_vad.onnx` مشترک (۲٬۲۰۴٬۱۰۳ بایت، sha256 `f6f4407b...`).
+- مدل‌ها: `en-fa.tzf` (۳۴٬۶۱۹٬۱۲۷ بایت، sha256 `35464d05...`) و `shenava-rizeh-v1.6.tzf` (۳۴٬۶۱۹٬۱۲۷ بایت، sha256 `df181fd7...`) و `silero_vad.onnx` مشترک (۲٬۳۲۷٬۵۲۴ بایت، sha256 `1a153a22...`؛ از `src-tauri/models/silero_vad.onnx.gz` با gz sha256 `cf8770c9...`؛ فایل `models/silero_vad.onnx.gz` و نسخه HF Shenava با sha256 `f6f4407b...` با tinyasr سازگار نیستند).
 
 ### ۱۰.۲ TTS: pokka
 - `pokka-core` نسخه 1.0.5، Apache-2.0، از `https://github.com/bgub/pokka` commit `13eb32dabc2c258e466e2f7f9c36a4fe9d13f4f0` (در crates.io منتشر نشده).
