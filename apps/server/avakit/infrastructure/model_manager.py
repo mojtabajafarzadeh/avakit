@@ -612,6 +612,48 @@ class ModelManager:
         self._verify_cache.clear()
         self.unregister_installed(descriptor.id, spec.id)
 
+    def update_installed_metadata(
+        self, descriptor: EngineDescriptor, model_id: str, changes: dict[str, Any]
+    ) -> ModelStatus:
+        """Update usage-type metadata (commercial_use / license) of a custom installed model."""
+        spec, _ = self.find_model(descriptor, model_id)
+        if spec is None:
+            raise DomainError(ErrorCode.INVALID_MODEL, f"unknown model `{model_id}`")
+        if not spec.custom:
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST,
+                f"model `{model_id}` is declared by the `{descriptor.id}` manifest; "
+                "its license comes from the manifest and cannot be edited",
+            )
+        fields: list[str] = []
+        params: list[Any] = []
+        if "commercial_use" in changes:
+            value = changes["commercial_use"]
+            if value is not None and not isinstance(value, bool):
+                raise DomainError(ErrorCode.INVALID_INPUT, "commercial_use must be true, false or null")
+            fields.append("commercial_use=?")
+            params.append(None if value is None else int(value))
+        if "license" in changes:
+            value = changes["license"]
+            if value is not None:
+                if not isinstance(value, str):
+                    raise DomainError(ErrorCode.INVALID_INPUT, "license must be a string or null")
+                value = value.strip()[:200] or None
+            fields.append("license=?")
+            params.append(value)
+        if not fields:
+            return self.model_status(descriptor, spec)
+        fields.append("updated_at=?")
+        params.extend([int(time.time()), descriptor.id, spec.id])
+        with self.db.lock, self.db.conn:
+            self.db.conn.execute(
+                f"UPDATE installed_models SET {', '.join(fields)} "
+                "WHERE engine_id=? AND model_id=?",
+                tuple(params),
+            )
+        updated, _ = self.find_model(descriptor, spec.id)
+        return self.model_status(descriptor, updated or spec)
+
     def engine_models(self, descriptor: EngineDescriptor) -> list[ModelStatus]:
         return [self.model_status(descriptor, m) for m in self.models_for(descriptor)]
 
@@ -897,7 +939,7 @@ class ModelManager:
             source_url=url.strip(),
             revision=info.commit,
             license=info.license,
-            commercial_use=None,
+            commercial_use=info.commercial_use,
         )
 
     # ---- install from a zip of the model folder (custom model) ----

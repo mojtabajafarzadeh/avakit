@@ -138,7 +138,7 @@ export default function OcrPage() {
 
   return (
     <Layout
-      title="تشخیص متن تصویر (OCR)"
+      title="تصویر به متن (OCR)"
       subtitle="متن فارسی را از تصویر یا PDF چندصفحه‌ای استخراج کنید."
       currentPath="/ocr"
     >
@@ -159,7 +159,7 @@ export default function OcrPage() {
       <section className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
         <h2 className="mb-3 text-base font-semibold">۱. انتخاب هسته و تنظیمات</h2>
         {sel.engines.length === 0 ? (
-          <NoEngineNotice kindLabel="تشخیص متن تصویر" />
+          <NoEngineNotice kindLabel="تصویر به متن" />
         ) : (
           <>
             <EngineSelect

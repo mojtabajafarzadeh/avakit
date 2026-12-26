@@ -8,6 +8,7 @@ import pytest
 from avakit.domain.errors import DomainError, ErrorCode
 from avakit.infrastructure.huggingface import (
     HfRef,
+    commercial_use_for_license,
     parse_hf_url,
     preview,
     resolve_revision,
@@ -65,6 +66,24 @@ def test_suggest_model_id():
     assert suggest_model_id(HfRef("o/r", None, "a/b bubble!")) == "b-bubble"
 
 
+@pytest.mark.parametrize(
+    ("license_id", "expected"),
+    [
+        ("apache-2.0", True),
+        ("MIT", True),
+        ("cc-by-4.0", True),
+        ("cc-by-nc-4.0", False),
+        ("CC-BY-NC-SA-4.0", False),
+        ("cc-by-nc-nd-4.0", False),
+        ("other", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_commercial_use_for_license(license_id, expected):
+    assert commercial_use_for_license(license_id) is expected
+
+
 def test_preview_lists_tree_files_and_skips_hidden():
     files = {
         "folder/model.safetensors": b"LFS-DATA",
@@ -98,6 +117,7 @@ def test_preview_lists_tree_files_and_skips_hidden():
 
     p = asyncio.run(go())
     assert p.commit == COMMIT and p.license == "apache-2.0" and p.repo == "owner/repo"
+    assert p.commercial_use is True
     assert p.subdir == "folder" and p.suggested_model_id == "folder"
     names = [f.name for f in p.files]
     assert names == ["config.json", "model.safetensors"]
@@ -110,6 +130,7 @@ def test_preview_lists_tree_files_and_skips_hidden():
     assert blob.sha256 is None and blob.git_sha1 == _git_sha1(files["folder/config.json"])
     d = p.to_dict()
     assert d["suggested_model_id"] == "folder"
+    assert d["commercial_use"] is True
     assert d["files"][0] == {
         "name": "config.json",
         "size": len(files["folder/config.json"]),

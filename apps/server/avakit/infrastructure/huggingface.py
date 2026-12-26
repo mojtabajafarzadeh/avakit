@@ -38,6 +38,42 @@ SUGGEST_CLEAN_RE = re.compile(r"[^A-Za-z0-9._-]+")
 MAX_HF_FILES = 2048
 MAX_HF_TOTAL_BYTES = 32 * 1024 * 1024 * 1024  # 32 GiB
 
+# Hugging Face model cards give a short license id (e.g. "apache-2.0", "cc-by-nc-4.0").
+# Known ids map to a commercial-use classification; anything else stays unknown (None) and the
+# user can set it on the model card afterwards.
+NON_COMMERCIAL_LICENSE_PREFIXES = ("cc-by-nc",)
+COMMERCIAL_LICENSE_IDS = {
+    "apache-2.0",
+    "mit",
+    "bsd",
+    "bsd-2-clause",
+    "bsd-3-clause",
+    "isc",
+    "zlib",
+    "unlicense",
+    "cc0-1.0",
+    "cc-by-4.0",
+    "cc-by-sa-4.0",
+    "gpl-2.0",
+    "gpl-3.0",
+    "lgpl-2.1",
+    "lgpl-3.0",
+    "agpl-3.0",
+    "mpl-2.0",
+}
+
+
+def commercial_use_for_license(license_id: str | None) -> bool | None:
+    """Classify a model-card license id as commercial-use allowed / not allowed / unknown."""
+    if not isinstance(license_id, str) or not license_id.strip():
+        return None
+    lic = license_id.strip().lower()
+    if lic.startswith(NON_COMMERCIAL_LICENSE_PREFIXES):
+        return False
+    if lic in COMMERCIAL_LICENSE_IDS:
+        return True
+    return None
+
 
 @dataclass(frozen=True)
 class HfRef:
@@ -56,6 +92,7 @@ class HfPreview:
     license: str | None
     files: tuple[ModelFile, ...]
     total_bytes: int
+    commercial_use: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -65,6 +102,7 @@ class HfPreview:
             "subdir": self.subdir,
             "suggested_model_id": self.suggested_model_id,
             "license": self.license,
+            "commercial_use": self.commercial_use,
             "total_bytes": self.total_bytes,
             "files": [
                 {"name": f.name, "size": f.size, "sha256": f.sha256} for f in self.files
@@ -279,6 +317,7 @@ async def preview(
         license=license_id,
         files=tuple(files),
         total_bytes=total,
+        commercial_use=commercial_use_for_license(license_id),
     )
 
 

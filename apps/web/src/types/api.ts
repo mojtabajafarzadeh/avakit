@@ -174,6 +174,7 @@ export interface HfPreview {
   subdir: string;
   suggested_model_id: string;
   license: string | null;
+  commercial_use: boolean | null;
   total_bytes: number;
   files: HfPreviewFile[];
 }

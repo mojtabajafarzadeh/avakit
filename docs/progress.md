@@ -728,3 +728,22 @@ exit=1
 - **تست‌های جدید:** `tests/test_infrastructure/test_huggingface.py` (parse/resolve/preview با MockTransport)، `tests/test_presentation/test_api_custom_models.py` (پیش‌نمایش، نصب HF کامل/resume/تلاش مجدد/خطای hash/برخورد شناسه/حذف/job با مدل سفارشی، نصب ZIP از مسیر و آپلود، رد ورودی‌های ناامن/zip خراب؛ سرور جعلی HF محلی).
 - **مستندات:** README، `docs/add-engine.md`، `docs/architecture.md` (§۱۱) و `docs/deps.lock.md` به‌روزرسانی شدند.
 - **اجرانشده:** همچنان بدون شل؛ `cargo fmt/clippy/test`، `pytest` و `npm run lint && npm run build` در این محیط اجرا نشده‌اند. دانلود واقعی ۴۹۷MB pokka-q8 از هاگینگ‌فیس هم نیازمند اجرا روی سیستم کاربر است (تست‌ها با سرور جعلی تأیید می‌شوند).
+
+
+---
+
+## گروه‌بندی مدل‌ها بر اساس بخش و نوع استفاده
+
+- **نوع استفاده:** `commercial_use` در `/api/models` و `/api/engines` (true = قابل استفاده تجاری، false = فقط غیرتجاری، null = نامشخص) مبنای نمایش و گروه‌بندی است. در `infrastructure/huggingface.py` تابع `commercial_use_for_license` اضافه شد: `cc-by-nc*` → غیرتجاری، مجوزهای آزاد شناخته‌شده (apache-2.0، mit، bsds، cc0/cc-by، gpl/lgpl/agpl، mpl، isc، zlib، unlicense) → تجاری، بقیه → نامشخص؛ `HfPreview.commercial_use` در preview برمی‌گردد و در `install_hf` ثبت می‌شود.
+- **ویرایش نوع استفاده مدل‌های سفارشی:** `PATCH /api/models/{engine_id}/{model_id}` (`UpdateModelRequest`: `commercial_use`/`license`؛ فقط فیلدهای فرستاده‌شده) → `ModelManager.update_installed_metadata`؛ فقط مدل‌های سفارشی (مدل manifest → 400).
+- **UI صفحه `/models`:** گروه‌بندی دو سطحی — اول بر اساس بخش (تبدیل گفتار به متن، تبدیل متن به گفتار، حذف نویز، تشخیص متن تصویر) با سرتیتر و شمارش، و داخل هر بخش بر اساس نوع استفاده (قابل استفاده تجاری / فقط غیرتجاری / نامشخص) با برچسب رنگی؛ فیلتر نوع استفاده با شمارش؛ برچسب نوع استفاده و منبع روی هر کارت؛ برای مدل‌های سفارشی انتخابگر نوع استفاده روی کارت؛ انتخابگر هسته در فرم‌های افزودن مدل با `<optgroup>` بر اساس بخش؛ نمایش نوع استفاده در preview هاگینگ‌فیس. انتخابگر مدل در صفحه‌های بخش (`EngineSelect`) نوع استفاده هر مدل را نشان می‌دهد و `ModelWarning` هشدار غیرتجاری/نامشخص را نمایش می‌دهد؛ جدول هسته‌ها در صفحه اصلی هم نوع استفاده مدل‌ها را خلاصه نشان می‌دهد.
+- **تست‌ها:** تست‌های `commercial_use_for_license` و preview (`test_huggingface.py`)؛ تست نصب HF با لایسنس غیرتجاری، بررسی `commercial_use` در preview/نصب و تست PATCH (تغییر نوع استفاده/لایسنس، مدل ناشناخته، مدل manifest) در `test_api_custom_models.py`.
+- **مستندات:** README، `docs/add-engine.md` و `docs/architecture.md` به‌روزرسانی شدند.
+- **اجرانشده:** همچنان بدون شل؛ `cargo fmt/clippy/test`، `pytest` و `npm run lint && npm run build` در این محیط اجرا نشده‌اند.
+
+
+### چهار دسته ثابت مدل‌ها
+
+- نام چهار دسته در `apps/web/src/lib/format.ts` (`KIND_LABELS`) به‌صورت ثابت: «صدا به متن» (`stt`)، «متن به صدا» (`tts`)، «نویز کنسلینگ» (`denoise`) و «تصویر به متن» (`ocr`). همین نام‌ها در ناوبری (`Layout.tsx`)، عنوان صفحه‌ها، `NoEngineNotice` صفحه‌های STT/TTS/Denoise/OCR، جدول و کارت‌های صفحه اصلی، انتخابگر بخش/هسته در فرم افزودن مدل و سرتیتر دسته‌ها در `/models` استفاده می‌شوند.
+- صفحه `/models` همیشه هر چهار دسته را به همین ترتیب نشان می‌دهد (حتی اگر در دسته‌ای مدلی ثبت نشده باشد، پیام «مدلی در این دسته ثبت نشده است» نمایش داده می‌شود) و داخل هر دسته زیرگروه‌های نوع استفاده (تجاری/غیرتجاری/نامشخص) قرار دارند.
+- تست/اجرا: همچنان بدون شل؛ `npm run lint && npm run build` و `pytest` در این محیط اجرا نشده‌اند.

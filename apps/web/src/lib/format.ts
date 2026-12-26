@@ -2,10 +2,10 @@
 import type { ArtifactKind } from '../types/api';
 
 export const KIND_LABELS: Record<string, string> = {
-  stt: 'تبدیل گفتار به متن',
-  tts: 'تبدیل متن به گفتار',
-  denoise: 'حذف نویز',
-  ocr: 'تشخیص متن تصویر',
+  stt: 'صدا به متن',
+  tts: 'متن به صدا',
+  denoise: 'نویز کنسلینگ',
+  ocr: 'تصویر به متن',
 };
 
 export const ARTIFACT_KIND_LABELS: Record<ArtifactKind, string> = {
@@ -52,6 +52,41 @@ export const STATUS_BADGE: Record<string, string> = {
 
 export function kindLabel(kind: string): string {
   return KIND_LABELS[kind] ?? kind;
+}
+
+// Usage type of a model, derived from its license (`commercial_use` in the manifest/registry).
+export type UsageType = 'commercial' | 'noncommercial' | 'unknown';
+
+export const USAGE_ORDER: UsageType[] = ['commercial', 'noncommercial', 'unknown'];
+
+export const USAGE_LABELS: Record<UsageType, string> = {
+  commercial: 'قابل استفاده تجاری',
+  noncommercial: 'فقط غیرتجاری',
+  unknown: 'نوع استفاده نامشخص',
+};
+
+export const USAGE_SHORT_LABELS: Record<UsageType, string> = {
+  commercial: 'تجاری',
+  noncommercial: 'غیرتجاری',
+  unknown: 'نامشخص',
+};
+
+export const USAGE_BADGE: Record<UsageType, string> = {
+  commercial: 'bg-emerald-100 text-emerald-800',
+  noncommercial: 'bg-amber-100 text-amber-900',
+  unknown: 'bg-slate-200 text-slate-700',
+};
+
+export const USAGE_DOT: Record<UsageType, string> = {
+  commercial: 'bg-emerald-500',
+  noncommercial: 'bg-amber-500',
+  unknown: 'bg-slate-400',
+};
+
+export function usageType(commercialUse: boolean | null | undefined): UsageType {
+  if (commercialUse === true) return 'commercial';
+  if (commercialUse === false) return 'noncommercial';
+  return 'unknown';
 }
 
 export function statusLabel(status: string): string {

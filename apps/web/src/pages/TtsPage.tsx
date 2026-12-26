@@ -106,7 +106,7 @@ export default function TtsPage() {
 
   return (
     <Layout
-      title="تبدیل متن به گفتار (TTS)"
+      title="متن به صدا (TTS)"
       subtitle="متن فارسی/انگلیسی را به صدا تبدیل کنید؛ پخش هنگام تولید شروع می‌شود."
       currentPath="/tts"
     >
@@ -119,7 +119,7 @@ export default function TtsPage() {
       <section className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
         <h2 className="mb-3 text-base font-semibold">۱. انتخاب هسته و تنظیمات</h2>
         {sel.engines.length === 0 ? (
-          <NoEngineNotice kindLabel="تبدیل متن به گفتار" />
+          <NoEngineNotice kindLabel="متن به صدا" />
         ) : (
           <>
             <EngineSelect

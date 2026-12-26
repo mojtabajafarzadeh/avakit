@@ -84,6 +84,13 @@ class InstallZipModelRequest(BaseModel):
     name: str | None = None
 
 
+class UpdateModelRequest(BaseModel):
+    """Editable usage metadata of a custom installed model (only provided fields change)."""
+
+    commercial_use: bool | None = None
+    license: str | None = None
+
+
 class PipelineStep(BaseModel):
     kind: Literal["stt", "tts", "denoise", "ocr"]
     engine_id: str | None = None

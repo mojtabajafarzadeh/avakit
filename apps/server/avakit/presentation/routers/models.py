@@ -18,6 +18,7 @@ from ..schemas import (
     InstallZipModelRequest,
     StartDownloadRequest,
     StartHfInstallRequest,
+    UpdateModelRequest,
 )
 from ..state import AppState
 
@@ -334,3 +335,21 @@ async def delete_installed_model(engine_id: str, model_id: str, request: Request
     desc = state.engines.get(engine_id)
     await asyncio.to_thread(state.models.delete_installed_model, desc, model_id)
     return {"deleted": True, "engine_id": engine_id, "model_id": model_id}
+
+
+@router.patch("/models/{engine_id}/{model_id}")
+async def update_installed_model(
+    engine_id: str, model_id: str, req: UpdateModelRequest, request: Request
+):
+    """Set the usage type (commercial_use) / license of a custom installed model.
+
+    Only custom models (installed from Hugging Face or a zip) are editable; manifest models
+    take their license from `engine.json`.
+    """
+    state: AppState = request.app.state.avakit
+    desc = state.engines.get(engine_id)
+    changes = {k: getattr(req, k) for k in req.model_fields_set if k in ("commercial_use", "license")}
+    status = await asyncio.to_thread(
+        state.models.update_installed_metadata, desc, model_id, changes
+    )
+    return await asyncio.to_thread(_status_dict, state, desc, status)

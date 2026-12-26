@@ -219,6 +219,7 @@ def test_hf_preview_returns_files_commit_and_license(client, hf_srv):
     assert p["subdir"] == "pokka-q8"
     assert p["suggested_model_id"] == "pokka-q8"
     assert p["license"] == "apache-2.0"
+    assert p["commercial_use"] is True
     assert [f["name"] for f in p["files"]] == [
         "config.json",
         "model.safetensors",
@@ -261,6 +262,7 @@ def test_hf_install_downloads_verifies_registers_and_runs_job(client, hf_srv):
     d = r.json()
     assert d["complete"] is True and d["installed"] is True
     assert d["source"] == "hf" and d["custom"] is True
+    assert d["commercial_use"] is True  # inferred from the apache-2.0 card license
     assert d["source_url"].endswith("/tree/main/pokka-q8")
     assert d["state"]["state"] == "installed"
     assert all(f["verified"] for f in d["files"])
@@ -290,6 +292,28 @@ def test_hf_install_downloads_verifies_registers_and_runs_job(client, hf_srv):
     job = _wait_job(client, r.json()["id"])
     assert job["status"] == "done", job
     assert job["model_id"] == "pokka-q8"
+
+
+def test_hf_install_noncommercial_license_marks_usage_type(client, hf_srv):
+    hf_srv.license_id = "cc-by-nc-4.0"
+    r = client.post(
+        "/api/models/hf/preview", json={"url": f"{hf_srv.base}/{REPO}/tree/main/pokka-q8"}
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["license"] == "cc-by-nc-4.0"
+    assert r.json()["commercial_use"] is False
+    r = client.post(
+        "/api/models/hf/install",
+        params={"wait": "true"},
+        json={
+            "url": f"{hf_srv.base}/{REPO}/tree/main/pokka-q8",
+            "engine_id": "echo",
+            "model_id": "pokka-q8",
+        },
+    )
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["commercial_use"] is False and d["license"] == "cc-by-nc-4.0"
 
 
 def test_hf_install_background_then_poll(client, hf_srv):
@@ -541,6 +565,51 @@ def test_install_zip_rejects_bad_zip_engine_mismatch_and_manifest_collision(clie
     )
     assert r.status_code == 400
     assert r.json()["code"] == "invalid_model"
+
+
+def test_patch_custom_model_usage_type_and_license(client):
+    data = _zip_bytes({"m/config.json": b"{}"})
+    r = client.post(
+        "/api/models/install-zip-upload",
+        data={"engine_id": "echo", "model_id": "m"},
+        files={"file": ("m.zip", data, "application/zip")},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["commercial_use"] is None  # no license info in the zip
+
+    # set non-commercial
+    r = client.patch("/api/models/echo/m", json={"commercial_use": False})
+    assert r.status_code == 200, r.text
+    assert r.json()["commercial_use"] is False
+    # set commercial + license
+    r = client.patch("/api/models/echo/m", json={"commercial_use": True, "license": "CC BY 4.0"})
+    assert r.status_code == 200, r.text
+    assert r.json()["commercial_use"] is True and r.json()["license"] == "CC BY 4.0"
+    # back to unknown (explicit null)
+    r = client.patch("/api/models/echo/m", json={"commercial_use": None})
+    assert r.status_code == 200, r.text
+    assert r.json()["commercial_use"] is None and r.json()["license"] == "CC BY 4.0"
+    listed = {x["model_id"]: x for x in client.get("/api/models").json()["models"]}
+    assert listed["m"]["commercial_use"] is None
+    # empty body changes nothing
+    r = client.patch("/api/models/echo/m", json={})
+    assert r.status_code == 200, r.text
+    assert r.json()["license"] == "CC BY 4.0"
+
+    # unknown model -> 400 invalid_model
+    r = client.patch("/api/models/echo/nope", json={"commercial_use": True})
+    assert r.status_code == 400
+    assert r.json()["code"] == "invalid_model"
+    # manifest models take their license from engine.json and are not editable
+    data_dir = Path(client.app.state.avakit.settings.data_dir)
+    eng = data_dir / "engines" / "echo" / "engine.json"
+    manifest = json.loads(eng.read_text(encoding="utf-8"))
+    manifest["models"] = [{"id": "m1", "default": True, "files": [{"name": "m.bin"}]}]
+    eng.write_text(json.dumps(manifest), encoding="utf-8")
+    assert client.post("/api/engines/scan").status_code == 200
+    r = client.patch("/api/models/echo/m1", json={"commercial_use": True})
+    assert r.status_code == 400
+    assert r.json()["code"] == "invalid_request"
 
 
 def test_install_zip_requires_token(client):

@@ -187,7 +187,7 @@ export default function DenoisePage() {
 
   return (
     <Layout
-      title="حذف نویز (Denoise)"
+      title="نویز کنسلینگ (Denoise)"
       subtitle="نویز صدای ضبط‌شده را حذف کنید و نتیجه تمیز را بشنوید، ببینید و ذخیره کنید."
       currentPath="/denoise"
     >
@@ -200,7 +200,7 @@ export default function DenoisePage() {
       <section className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
         <h2 className="mb-3 text-base font-semibold">۱. انتخاب هسته و تنظیمات</h2>
         {sel.engines.length === 0 ? (
-          <NoEngineNotice kindLabel="حذف نویز" />
+          <NoEngineNotice kindLabel="نویز کنسلینگ" />
         ) : (
           <>
             <EngineSelect

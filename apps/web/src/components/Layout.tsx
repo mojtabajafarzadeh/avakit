@@ -5,10 +5,10 @@ import { isEventBusConnected, resetEventBus, subscribeConnection } from '../api/
 
 export const NAV_ITEMS = [
   { path: '/', label: 'خانه' },
-  { path: '/stt', label: 'تبدیل گفتار به متن' },
-  { path: '/denoise', label: 'حذف نویز' },
-  { path: '/tts', label: 'تبدیل متن به گفتار' },
-  { path: '/ocr', label: 'تشخیص متن تصویر' },
+  { path: '/stt', label: 'صدا به متن' },
+  { path: '/tts', label: 'متن به صدا' },
+  { path: '/denoise', label: 'نویز کنسلینگ' },
+  { path: '/ocr', label: 'تصویر به متن' },
   { path: '/pipelines', label: 'پایپ‌لاین‌ها' },
   { path: '/library', label: 'کتابخانه' },
   { path: '/models', label: 'مدل‌ها' },

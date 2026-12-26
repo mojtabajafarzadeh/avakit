@@ -1,13 +1,13 @@
 // Home: overview of the four sections, installed engines, and quick navigation.
 import Layout from '../components/Layout';
 import { useEngines } from '../hooks/useEngines';
-import { kindLabel } from '../lib/format';
+import { USAGE_SHORT_LABELS, kindLabel, usageType } from '../lib/format';
 import type { EngineDescriptor } from '../types/api';
 
 const SECTIONS: { kind: EngineDescriptor['kind']; path: string; desc: string }[] = [
-  { kind: 'stt', path: '/stt', desc: 'فایل صوتی یا میکروفون → متن با زمان‌بندی (SRT/TXT/JSON)' },
-  { kind: 'denoise', path: '/denoise', desc: 'حذف نویز صدا با مقایسه A/B و خروجی WAV' },
+  { kind: 'stt', path: '/stt', desc: 'صدا یا میکروفون → متن با زمان‌بندی (SRT/TXT/JSON)' },
   { kind: 'tts', path: '/tts', desc: 'متن → گفتار با پخش هم‌زمان هنگام تولید' },
+  { kind: 'denoise', path: '/denoise', desc: 'نویز کنسلینگ صدا با مقایسه A/B و خروجی WAV' },
   { kind: 'ocr', path: '/ocr', desc: 'تصویر یا PDF → متن فارسی + کادر خطوط' },
 ];
 
@@ -17,7 +17,7 @@ export default function HomePage() {
   return (
     <Layout
       title="آواکیت"
-      subtitle="استودیوی محلی و آفلاین صدا و متن: تبدیل گفتار به متن، تبدیل متن به گفتار، حذف نویز و تشخیص متن تصویر."
+      subtitle="استودیوی محلی و آفلاین صدا و متن: صدا به متن، متن به صدا، نویز کنسلینگ و تصویر به متن."
       currentPath="/"
     >
       {Object.keys(errors).length > 0 && (
@@ -86,7 +86,14 @@ export default function HomePage() {
                     <td className="p-2 font-mono">{e.default_model ?? '—'}</td>
                     <td className="p-2">{e.accepts.map((a) => a.type).join('، ')}</td>
                     <td className="p-2 font-mono text-xs">
-                      {e.models.length > 0 ? e.models.map((m) => m.id).join('، ') : '—'}
+                      {e.models.length > 0
+                        ? e.models
+                            .map(
+                              (m) =>
+                                `${m.id} (${USAGE_SHORT_LABELS[usageType(m.commercial_use)]})`,
+                            )
+                            .join('، ')
+                        : '—'}
                     </td>
                   </tr>
                 ))}

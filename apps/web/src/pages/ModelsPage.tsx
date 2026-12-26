@@ -11,9 +11,21 @@ import {
   installModelZipUpload,
   listModels,
   previewHfModel,
+  updateModelMetadata,
 } from '../api/models';
 import Layout from '../components/Layout';
-import type { HfPreview, ModelFileStatus, ModelStatus, ModelsResponse } from '../types/api';
+import {
+  KIND_LABELS,
+  USAGE_BADGE,
+  USAGE_DOT,
+  USAGE_LABELS,
+  USAGE_ORDER,
+  usageType,
+  type UsageType,
+} from '../lib/format';
+import type { EngineDescriptor, HfPreview, ModelFileStatus, ModelStatus, ModelsResponse } from '../types/api';
+
+const SECTION_ORDER: EngineDescriptor['kind'][] = ['stt', 'tts', 'denoise', 'ocr'];
 
 function formatBytes(n: number | null | undefined): string {
   if (n === null || n === undefined) return '—';
@@ -21,6 +33,15 @@ function formatBytes(n: number | null | undefined): string {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
   return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function modelSection(model: ModelStatus, engines: ModelsResponse['engines']): string {
+  if (model.kind) return model.kind;
+  return engines.find((e) => e.id === model.engine_id)?.kind ?? 'other';
+}
+
+function sectionLabel(kind: string): string {
+  return KIND_LABELS[kind] ?? (kind === 'other' ? 'سایر' : kind);
 }
 
 function statusBadge(m: ModelStatus): { label: string; cls: string } {
@@ -37,7 +58,7 @@ function statusBadge(m: ModelStatus): { label: string; cls: string } {
   return { label: 'نصب نشده', cls: 'bg-slate-100 text-slate-700' };
 }
 
-function sourceBadge(m: ModelStatus): { label: string; cls: string } | null {
+function sourceBadge(m: ModelStatus): { label: string; cls: string } {
   if (m.source === 'hf') return { label: 'از هاگینگ‌فیس', cls: 'bg-violet-100 text-violet-800' };
   if (m.source === 'zip') return { label: 'از ZIP', cls: 'bg-amber-100 text-amber-800' };
   return { label: 'رسمی (manifest)', cls: 'bg-slate-100 text-slate-600' };
@@ -60,6 +81,7 @@ export default function ModelsPage() {
   const [messages, setMessages] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [pathInputs, setPathInputs] = useState<Record<string, string>>({});
   const [zipPathInputs, setZipPathInputs] = useState<Record<string, string>>({});
+  const [usageFilter, setUsageFilter] = useState<'all' | UsageType>('all');
   const fileInputs = useRef<Record<string, HTMLInputElement | null>>({});
   const zipInputs = useRef<Record<string, HTMLInputElement | null>>({});
   const zipFileRef = useRef<HTMLInputElement | null>(null);
@@ -84,14 +106,11 @@ export default function ModelsPage() {
     hfPreview !== null &&
     models.some(
       (m) =>
-        m.engine_id === selectedHfEngine &&
-        m.model_id === hfModelId.trim() &&
-        !m.custom,
+        m.engine_id === selectedHfEngine && m.model_id === hfModelId.trim() && !m.custom,
     );
-  const zipManifestCollision =
-    models.some(
-      (m) => m.engine_id === selectedZipEngine && m.model_id === zipModelId.trim() && !m.custom,
-    );
+  const zipManifestCollision = models.some(
+    (m) => m.engine_id === selectedZipEngine && m.model_id === zipModelId.trim() && !m.custom,
+  );
 
   const applyList = useCallback((res: ModelsResponse) => {
     setModels(res.models);
@@ -250,6 +269,21 @@ export default function ModelsPage() {
     }
   }
 
+  async function handleUsageChange(m: ModelStatus, usage: UsageType) {
+    const key = `${m.engine_id}/${m.model_id}`;
+    setBusy(key);
+    try {
+      const commercial_use = usage === 'unknown' ? null : usage === 'commercial';
+      await updateModelMetadata(m.engine_id, m.model_id, { commercial_use });
+      setMessage(key, true, `نوع استفاده به «${USAGE_LABELS[usage]}» تغییر کرد.`);
+      await refresh();
+    } catch (e) {
+      setMessage(key, false, e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function handleImportPath(m: ModelStatus, f: ModelFileStatus) {
     const key = `${m.engine_id}/${m.model_id}/${f.name}`;
     const source = (pathInputs[key] ?? '').trim();
@@ -328,10 +362,345 @@ export default function ModelsPage() {
     }
   }
 
+  function engineOptions() {
+    const kinds = [...new Set(engines.map((e) => e.kind))].sort(
+      (a, b) => SECTION_ORDER.indexOf(a) - SECTION_ORDER.indexOf(b),
+    );
+    return kinds.map((kind) => (
+      <optgroup key={kind} label={sectionLabel(kind)}>
+        {engines
+          .filter((e) => e.kind === kind)
+          .map((e) => (
+            <option key={e.id} value={e.id}>
+              {e.id}
+            </option>
+          ))}
+      </optgroup>
+    ));
+  }
+
+  function renderCard(m: ModelStatus) {
+    const badge = statusBadge(m);
+    const modelKey = `${m.engine_id}/${m.model_id}`;
+    const partial = m.files.reduce((s, f) => s + f.partial_bytes, 0);
+    const src = sourceBadge(m);
+    const usage = usageType(m.commercial_use);
+    return (
+      <section key={modelKey} className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="flex flex-wrap items-center gap-3">
+          <h4 className="text-base font-semibold">
+            {m.name ?? m.model_id}{' '}
+            <span className="font-mono text-sm text-slate-500" dir="ltr">
+              {m.engine_id}/{m.model_id}
+            </span>
+          </h4>
+          {m.default && (
+            <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-white">پیش‌فرض</span>
+          )}
+          <span className={`rounded px-2 py-0.5 text-xs font-medium ${badge.cls}`}>{badge.label}</span>
+          <span className={`rounded px-2 py-0.5 text-xs font-medium ${USAGE_BADGE[usage]}`}>
+            {USAGE_LABELS[usage]}
+          </span>
+          <span className={`rounded px-2 py-0.5 text-xs ${src.cls}`}>{src.label}</span>
+          <span className="text-xs text-slate-500">حجم کل: {formatBytes(m.total_bytes)}</span>
+        </div>
+
+        <dl className="mt-3 grid grid-cols-1 gap-1 text-sm sm:grid-cols-2">
+          <div>
+            <dt className="inline text-slate-500">لایسنس: </dt>
+            <dd className="inline">{m.license ?? '—'}</dd>
+          </div>
+          <div>
+            <dt className="inline text-slate-500">نوع استفاده: </dt>
+            <dd className="inline">
+              {m.custom ? (
+                <select
+                  value={usage}
+                  disabled={busy === modelKey}
+                  onChange={(e) => void handleUsageChange(m, e.target.value as UsageType)}
+                  className="rounded border border-slate-300 bg-white px-2 py-0.5 text-xs"
+                >
+                  {USAGE_ORDER.map((u) => (
+                    <option key={u} value={u}>
+                      {USAGE_LABELS[u]}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span>{USAGE_LABELS[usage]}</span>
+              )}
+            </dd>
+          </div>
+          {m.source_url && (
+            <div className="sm:col-span-2">
+              <dt className="inline text-slate-500">منبع: </dt>
+              <dd className="inline break-all font-mono text-xs" dir="ltr">
+                {m.source_url}
+              </dd>
+            </div>
+          )}
+          <div className="sm:col-span-2">
+            <dt className="inline text-slate-500">مسیر ذخیره: </dt>
+            <dd className="inline font-mono text-xs" dir="ltr">
+              {m.dir}
+            </dd>
+          </div>
+        </dl>
+
+        {m.commercial_use === false && (
+          <div className="mt-3 rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
+            هشدار لایسنس: این مدل برای استفاده غیرتجاری است ({m.license ?? 'لایسنس نامشخص'}).
+          </div>
+        )}
+        {m.custom && m.commercial_use === null && (
+          <div className="mt-3 rounded border border-slate-300 bg-slate-50 p-2 text-xs text-slate-600">
+            نوع استفاده این مدل مشخص نیست؛ از فهرست بالا «قابل استفاده تجاری» یا «فقط غیرتجاری» را
+            انتخاب کنید تا در گروه درست قرار بگیرد.
+          </div>
+        )}
+
+        {m.state.state === 'error' && m.state.error && (
+          <div className="mt-3 rounded border border-red-300 bg-red-50 p-2 text-sm text-red-700">
+            آخرین خطا: {m.state.error}
+          </div>
+        )}
+        {m.problem && (
+          <div className="mt-3 rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
+            مشکل فایل‌ها: {m.problem}
+          </div>
+        )}
+
+        {m.active && (
+          <div className="mt-3">
+            <div className="h-2 w-full overflow-hidden rounded bg-slate-200">
+              <div
+                className="h-full bg-sky-500 transition-all"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    m.total_bytes > 0 && m.state.downloaded_bytes !== null
+                      ? ((m.state.downloaded_bytes ?? 0) / m.total_bytes) * 100
+                      : 0,
+                  )}%`,
+                }}
+              />
+            </div>
+            <div className="mt-1 text-xs text-slate-500">
+              {formatBytes(m.state.downloaded_bytes)} از {formatBytes(m.total_bytes)}
+            </div>
+          </div>
+        )}
+
+        {partial > 0 && !m.active && (
+          <div className="mt-3 text-xs text-amber-700">
+            فایل ناقص موجود است ({formatBytes(partial)}). دانلود از همان‌جا ادامه پیدا می‌کند.
+          </div>
+        )}
+
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={busy === modelKey || m.active || m.complete}
+            onClick={() => void handleDownload(m)}
+            className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
+          >
+            {m.active
+              ? 'در حال دانلود…'
+              : m.complete
+                ? 'دانلود شده است'
+                : partial > 0 || m.state.state === 'error'
+                  ? 'ادامه / تلاش مجدد دانلود'
+                  : 'دانلود مدل'}
+          </button>
+          {m.complete && (
+            <span className="text-sm text-emerald-700">
+              مدل آماده استفاده در بخش‌های پردازش است.
+            </span>
+          )}
+          {m.custom && (
+            <button
+              type="button"
+              disabled={busy === modelKey || m.active}
+              onClick={() => void handleDelete(m)}
+              className="rounded border border-red-300 px-3 py-1.5 text-sm text-red-700 hover:border-red-600 disabled:opacity-50"
+            >
+              حذف مدل
+            </button>
+          )}
+          {messages[modelKey] && (
+            <span
+              className={`text-sm ${messages[modelKey].ok ? 'text-emerald-700' : 'text-red-700'}`}
+            >
+              {messages[modelKey].text}
+            </span>
+          )}
+        </div>
+
+        <details className="mt-4 rounded border border-slate-200 bg-slate-50 p-3">
+          <summary className="cursor-pointer text-sm font-semibold">
+            فایل‌ها ({m.files.length})
+          </summary>
+          <div className="mt-3 space-y-3">
+            {m.files.map((f) => {
+              const fkey = `${modelKey}/${f.name}`;
+              const fb = fileBadge(f);
+              const msg = messages[fkey];
+              return (
+                <div key={f.name} className="rounded border border-slate-200 bg-white p-3">
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="font-mono" dir="ltr">
+                      {f.name}
+                    </span>
+                    {f.gz && (
+                      <span className="rounded bg-violet-100 px-1.5 py-0.5 text-xs text-violet-800">
+                        gz
+                      </span>
+                    )}
+                    <span className={`text-xs font-medium ${fb.cls}`}>{fb.label}</span>
+                    <span className="text-xs text-slate-500">
+                      حجم: {formatBytes(f.size ?? null)} / {formatBytes(f.expected_size)}
+                    </span>
+                  </div>
+                  {f.problem && <div className="mt-1 text-xs text-red-700">{f.problem}</div>}
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      dir="ltr"
+                      placeholder="/path/to/local/file"
+                      value={pathInputs[fkey] ?? ''}
+                      onChange={(e) => setPathInputs((p) => ({ ...p, [fkey]: e.target.value }))}
+                      className="min-w-56 flex-1 rounded border border-slate-300 px-2 py-1 font-mono text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={busy === fkey}
+                      onClick={() => void handleImportPath(m, f)}
+                      className="rounded border border-slate-300 px-2 py-1 text-xs hover:border-slate-600 disabled:opacity-50"
+                    >
+                      ورود از مسیر محلی
+                    </button>
+                    <input
+                      ref={(el) => {
+                        fileInputs.current[fkey] = el;
+                      }}
+                      type="file"
+                      className="max-w-56 text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={busy === fkey}
+                      onClick={() => void handleUpload(m, f)}
+                      className="rounded border border-slate-300 px-2 py-1 text-xs hover:border-slate-600 disabled:opacity-50"
+                    >
+                      ورود از فایل (مرورگر)
+                    </button>
+                  </div>
+                  {msg && (
+                    <div
+                      className={`mt-2 rounded p-2 text-xs ${
+                        msg.ok
+                          ? 'border border-emerald-300 bg-emerald-50 text-emerald-800'
+                          : 'border border-red-300 bg-red-50 text-red-700'
+                      }`}
+                    >
+                      {msg.text}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </details>
+
+        {!m.custom && (
+          <details className="mt-3 rounded border border-slate-200 bg-slate-50 p-3">
+            <summary className="cursor-pointer text-xs text-slate-600">
+              نصب پیشرفته model pack (zip دقیقاً مطابق manifest)
+            </summary>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                dir="ltr"
+                placeholder="/path/to/model-pack.zip"
+                value={zipPathInputs[modelKey] ?? ''}
+                onChange={(e) => setZipPathInputs((p) => ({ ...p, [modelKey]: e.target.value }))}
+                className="min-w-56 flex-1 rounded border border-slate-300 px-2 py-1 font-mono text-xs"
+              />
+              <button
+                type="button"
+                disabled={busy === `zip:${modelKey}`}
+                onClick={() => void handleZipPath(m)}
+                className="rounded border border-slate-300 px-2 py-1 text-xs hover:border-slate-600 disabled:opacity-50"
+              >
+                نصب از مسیر zip
+              </button>
+              <input
+                ref={(el) => {
+                  zipInputs.current[modelKey] = el;
+                }}
+                type="file"
+                accept=".zip,application/zip"
+                className="max-w-56 text-xs"
+              />
+              <button
+                type="button"
+                disabled={busy === `zip:${modelKey}`}
+                onClick={() => void handleZipUpload(m)}
+                className="rounded border border-slate-300 px-2 py-1 text-xs hover:border-slate-600 disabled:opacity-50"
+              >
+                نصب از فایل zip (مرورگر)
+              </button>
+            </div>
+            {messages[`zip:${modelKey}`] && (
+              <div
+                className={`mt-2 rounded p-2 text-xs ${
+                  messages[`zip:${modelKey}`].ok
+                    ? 'border border-emerald-300 bg-emerald-50 text-emerald-800'
+                    : 'border border-red-300 bg-red-50 text-red-700'
+                }`}
+              >
+                {messages[`zip:${modelKey}`].text}
+              </div>
+            )}
+          </details>
+        )}
+      </section>
+    );
+  }
+
+  // section (kind) -> usage type groups, with the usage filter applied
+  const usageCounts: Record<UsageType, number> = { commercial: 0, noncommercial: 0, unknown: 0 };
+  for (const m of models) usageCounts[usageType(m.commercial_use)] += 1;
+  const byKind = new Map<string, ModelStatus[]>();
+  for (const m of models) {
+    const k = modelSection(m, engines);
+    const list = byKind.get(k) ?? [];
+    list.push(m);
+    byKind.set(k, list);
+  }
+  // the four model categories always appear in a fixed order (stt, tts, denoise, ocr); any
+  // unexpected extra kind is appended at the end
+  const extraKinds = [...byKind.keys()]
+    .filter((k) => !SECTION_ORDER.includes(k as EngineDescriptor['kind']))
+    .sort();
+  const sectionKinds: string[] = [...SECTION_ORDER, ...extraKinds];
+  const sections = sectionKinds.map((kind) => {
+    const all = byKind.get(kind) ?? [];
+    const visible =
+      usageFilter === 'all'
+        ? all
+        : all.filter((m) => usageType(m.commercial_use) === usageFilter);
+    const groups = USAGE_ORDER.map((u) => ({
+      usage: u,
+      models: visible.filter((m) => usageType(m.commercial_use) === u),
+    })).filter((g) => g.models.length > 0);
+    return { kind, total: all.length, visible: visible.length, groups };
+  });
+
   return (
     <Layout
       title="مدل‌ها"
-      subtitle="افزودن مدل با لینک هاگینگ‌فیس یا فایل ZIP، و وضعیت مدل‌های هسته‌ها. دانلود فقط با کلیک شما شروع می‌شود."
+      subtitle="افزودن مدل با لینک هاگینگ‌فیس یا فایل ZIP، و وضعیت مدل‌های هسته‌ها. مدل‌ها در چهار دسته «صدا به متن»، «متن به صدا»، «نویز کنسلینگ» و «تصویر به متن» و داخل هر دسته بر اساس نوع استفاده (تجاری / غیرتجاری / نامشخص) گروه‌بندی شده‌اند. دانلود فقط با کلیک شما شروع می‌شود."
       currentPath="/models"
     >
       {error && (
@@ -373,7 +742,7 @@ export default function ModelsPage() {
         {addTab === 'hf' && (
           <div>
             <p className="mb-2 text-xs text-slate-500">
-              لینک مدل یا پوشه در هاگینگ‌فیس را بچسبانید (قالب:‌{' '}
+              لینک مدل یا پوشه در هاگینگ‌فیس را بچسبانید (قالب:{' '}
               <span dir="ltr" className="font-mono">
                 https://huggingface.co/&lt;owner&gt;/&lt;repo&gt;/tree/&lt;rev&gt;/&lt;folder&gt;
               </span>
@@ -432,21 +801,27 @@ export default function ModelsPage() {
                       {hfPreview.license}
                     </div>
                   )}
+                  <div>
+                    <span className="text-slate-500">نوع استفاده: </span>
+                    <span
+                      className={`rounded px-2 py-0.5 text-xs font-medium ${
+                        USAGE_BADGE[usageType(hfPreview.commercial_use)]
+                      }`}
+                    >
+                      {USAGE_LABELS[usageType(hfPreview.commercial_use)]}
+                    </span>
+                  </div>
                 </div>
                 <div className="mt-3 flex flex-wrap items-end gap-3">
                   <label className="flex flex-col gap-1 text-xs">
-                    <span className="text-slate-600">هسته</span>
+                    <span className="text-slate-600">بخش و هسته</span>
                     <select
                       dir="ltr"
                       value={selectedHfEngine}
                       onChange={(e) => setHfEngine(e.target.value)}
                       className="min-w-40 rounded border border-slate-300 bg-white px-2 py-1 text-sm"
                     >
-                      {engines.map((e) => (
-                        <option key={e.id} value={e.id}>
-                          {e.id} ({e.kind})
-                        </option>
-                      ))}
+                      {engineOptions()}
                     </select>
                   </label>
                   <label className="flex flex-col gap-1 text-xs">
@@ -529,18 +904,14 @@ export default function ModelsPage() {
                 />
               </label>
               <label className="flex flex-col gap-1 text-xs">
-                <span className="text-slate-600">هسته</span>
+                <span className="text-slate-600">بخش و هسته</span>
                 <select
                   dir="ltr"
                   value={selectedZipEngine}
                   onChange={(e) => setZipEngine(e.target.value)}
                   className="min-w-40 rounded border border-slate-300 bg-white px-2 py-1 text-sm"
                 >
-                  {engines.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.id} ({e.kind})
-                    </option>
-                  ))}
+                  {engineOptions()}
                 </select>
               </label>
               <label className="flex flex-col gap-1 text-xs">
@@ -556,9 +927,7 @@ export default function ModelsPage() {
               </label>
               <button
                 type="button"
-                disabled={
-                  busy === 'add:zip-install' || !selectedZipEngine || zipManifestCollision
-                }
+                disabled={busy === 'add:zip-install' || !selectedZipEngine || zipManifestCollision}
                 onClick={() => void handleZipInstall()}
                 className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
               >
@@ -592,295 +961,76 @@ export default function ModelsPage() {
       ) : models.length === 0 ? (
         <p className="text-slate-600">هیچ هسته‌ای مدل اعلام نکرده است.</p>
       ) : (
-        <div className="space-y-6">
-          {models.map((m) => {
-            const badge = statusBadge(m);
-            const modelKey = `${m.engine_id}/${m.model_id}`;
-            const partial = m.files.reduce((s, f) => s + f.partial_bytes, 0);
-            const src = sourceBadge(m);
-            return (
-              <section
-                key={modelKey}
-                className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm"
+        <>
+          {/* usage-type filter */}
+          <div className="mb-5 flex flex-wrap items-center gap-2">
+            <span className="text-sm text-slate-600">نوع استفاده:</span>
+            <button
+              type="button"
+              onClick={() => setUsageFilter('all')}
+              className={`rounded px-3 py-1 text-xs ${
+                usageFilter === 'all'
+                  ? 'bg-slate-800 text-white'
+                  : 'border border-slate-300 bg-white text-slate-700'
+              }`}
+            >
+              همه ({models.length})
+            </button>
+            {USAGE_ORDER.map((u) => (
+              <button
+                key={u}
+                type="button"
+                onClick={() => setUsageFilter(u)}
+                className={`rounded px-3 py-1 text-xs ${
+                  usageFilter === u
+                    ? 'bg-slate-800 text-white'
+                    : 'border border-slate-300 bg-white text-slate-700'
+                }`}
               >
-                <div className="flex flex-wrap items-center gap-3">
-                  <h2 className="text-lg font-semibold">
-                    {m.name ?? m.model_id}{' '}
-                    <span className="font-mono text-sm text-slate-500" dir="ltr">
-                      {m.engine_id}/{m.model_id}
-                    </span>
-                  </h2>
-                  {m.default && (
-                    <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-white">
-                      پیش‌فرض
-                    </span>
-                  )}
-                  <span className={`rounded px-2 py-0.5 text-xs font-medium ${badge.cls}`}>
-                    {badge.label}
-                  </span>
-                  {src && (
-                    <span className={`rounded px-2 py-0.5 text-xs ${src.cls}`}>{src.label}</span>
-                  )}
-                  {m.kind && <span className="text-xs text-slate-500">بخش: {m.kind}</span>}
-                  <span className="text-xs text-slate-500">
-                    حجم کل: {formatBytes(m.total_bytes)}
-                  </span>
+                <span
+                  className={`mr-1 inline-block h-2 w-2 rounded-full align-middle ${USAGE_DOT[u]}`}
+                />
+                {USAGE_LABELS[u]} ({usageCounts[u]})
+              </button>
+            ))}
+          </div>
+
+          {sections.map((section) => (
+            <section key={section.kind} className="mb-8">
+              <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2">
+                <h2 className="text-xl font-semibold">{sectionLabel(section.kind)}</h2>
+                <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
+                  {section.visible} مدل
+                  {section.visible !== section.total ? ` از ${section.total}` : ''}
+                </span>
+              </div>
+              {section.groups.length === 0 ? (
+                <p className="text-sm text-slate-500">
+                  {section.total === 0
+                    ? 'مدلی در این دسته ثبت نشده است.'
+                    : 'مدلی با این فیلتر نوع استفاده در این دسته نیست.'}
+                </p>
+              ) : (
+                <div className="space-y-6">
+                  {section.groups.map((g) => (
+                    <div key={g.usage}>
+                      <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700">
+                        <span
+                          className={`inline-block h-2.5 w-2.5 rounded-full ${USAGE_DOT[g.usage]}`}
+                        />
+                        {USAGE_LABELS[g.usage]}
+                        <span className="text-xs font-normal text-slate-500">
+                          ({g.models.length})
+                        </span>
+                      </h3>
+                      <div className="space-y-4">{g.models.map((m) => renderCard(m))}</div>
+                    </div>
+                  ))}
                 </div>
-
-                <dl className="mt-3 grid grid-cols-1 gap-1 text-sm sm:grid-cols-2">
-                  <div>
-                    <dt className="inline text-slate-500">لایسنس: </dt>
-                    <dd className="inline">{m.license ?? '—'}</dd>
-                  </div>
-                  <div>
-                    <dt className="inline text-slate-500">استفاده تجاری: </dt>
-                    <dd className="inline">
-                      {m.commercial_use === null
-                        ? '—'
-                        : m.commercial_use
-                          ? 'آزاد'
-                          : 'غیرتجاری'}
-                    </dd>
-                  </div>
-                  {m.source_url && (
-                    <div className="sm:col-span-2">
-                      <dt className="inline text-slate-500">منبع: </dt>
-                      <dd className="inline break-all font-mono text-xs" dir="ltr">
-                        {m.source_url}
-                      </dd>
-                    </div>
-                  )}
-                  <div className="sm:col-span-2">
-                    <dt className="inline text-slate-500">مسیر ذخیره: </dt>
-                    <dd className="inline font-mono text-xs" dir="ltr">
-                      {m.dir}
-                    </dd>
-                  </div>
-                </dl>
-
-                {m.commercial_use === false && (
-                  <div className="mt-3 rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
-                    هشدار لایسنس: این مدل برای استفاده غیرتجاری است ({m.license ?? 'لایسنس نامشخص'}).
-                  </div>
-                )}
-
-                {m.state.state === 'error' && m.state.error && (
-                  <div className="mt-3 rounded border border-red-300 bg-red-50 p-2 text-sm text-red-700">
-                    آخرین خطا: {m.state.error}
-                  </div>
-                )}
-                {m.problem && (
-                  <div className="mt-3 rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
-                    مشکل فایل‌ها: {m.problem}
-                  </div>
-                )}
-
-                {m.active && (
-                  <div className="mt-3">
-                    <div className="h-2 w-full overflow-hidden rounded bg-slate-200">
-                      <div
-                        className="h-full bg-sky-500 transition-all"
-                        style={{
-                          width: `${Math.min(
-                            100,
-                            m.total_bytes > 0 && m.state.downloaded_bytes !== null
-                              ? ((m.state.downloaded_bytes ?? 0) / m.total_bytes) * 100
-                              : 0,
-                          )}%`,
-                        }}
-                      />
-                    </div>
-                    <div className="mt-1 text-xs text-slate-500">
-                      {formatBytes(m.state.downloaded_bytes)} از {formatBytes(m.total_bytes)}
-                    </div>
-                  </div>
-                )}
-
-                {partial > 0 && !m.active && (
-                  <div className="mt-3 text-xs text-amber-700">
-                    فایل ناقص موجود است ({formatBytes(partial)}). دانلود از همان‌جا ادامه پیدا می‌کند.
-                  </div>
-                )}
-
-                <div className="mt-4 flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={busy === modelKey || m.active || m.complete}
-                    onClick={() => void handleDownload(m)}
-                    className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
-                  >
-                    {m.active
-                      ? 'در حال دانلود…'
-                      : m.complete
-                        ? 'دانلود شده است'
-                        : partial > 0 || m.state.state === 'error'
-                          ? 'ادامه / تلاش مجدد دانلود'
-                          : 'دانلود مدل'}
-                  </button>
-                  {m.complete && (
-                    <span className="text-sm text-emerald-700">
-                      مدل آماده استفاده در بخش‌های پردازش است.
-                    </span>
-                  )}
-                  {m.custom && (
-                    <button
-                      type="button"
-                      disabled={busy === modelKey || m.active}
-                      onClick={() => void handleDelete(m)}
-                      className="rounded border border-red-300 px-3 py-1.5 text-sm text-red-700 hover:border-red-600 disabled:opacity-50"
-                    >
-                      حذف مدل
-                    </button>
-                  )}
-                  {messages[modelKey] && (
-                    <span
-                      className={`text-sm ${
-                        messages[modelKey].ok ? 'text-emerald-700' : 'text-red-700'
-                      }`}
-                    >
-                      {messages[modelKey].text}
-                    </span>
-                  )}
-                </div>
-
-                <details className="mt-4 rounded border border-slate-200 bg-slate-50 p-3">
-                  <summary className="cursor-pointer text-sm font-semibold">
-                    فایل‌ها ({m.files.length})
-                  </summary>
-                  <div className="mt-3 space-y-3">
-                    {m.files.map((f) => {
-                      const fkey = `${modelKey}/${f.name}`;
-                      const fb = fileBadge(f);
-                      const msg = messages[fkey];
-                      return (
-                        <div key={f.name} className="rounded border border-slate-200 bg-white p-3">
-                          <div className="flex flex-wrap items-center gap-2 text-sm">
-                            <span className="font-mono" dir="ltr">
-                              {f.name}
-                            </span>
-                            {f.gz && (
-                              <span className="rounded bg-violet-100 px-1.5 py-0.5 text-xs text-violet-800">
-                                gz
-                              </span>
-                            )}
-                            <span className={`text-xs font-medium ${fb.cls}`}>{fb.label}</span>
-                            <span className="text-xs text-slate-500">
-                              حجم: {formatBytes(f.size ?? null)} / {formatBytes(f.expected_size)}
-                            </span>
-                          </div>
-                          {f.problem && (
-                            <div className="mt-1 text-xs text-red-700">{f.problem}</div>
-                          )}
-                          <div className="mt-2 flex flex-wrap items-center gap-2">
-                            <input
-                              type="text"
-                              dir="ltr"
-                              placeholder="/path/to/local/file"
-                              value={pathInputs[fkey] ?? ''}
-                              onChange={(e) =>
-                                setPathInputs((p) => ({ ...p, [fkey]: e.target.value }))
-                              }
-                              className="min-w-56 flex-1 rounded border border-slate-300 px-2 py-1 font-mono text-xs"
-                            />
-                            <button
-                              type="button"
-                              disabled={busy === fkey}
-                              onClick={() => void handleImportPath(m, f)}
-                              className="rounded border border-slate-300 px-2 py-1 text-xs hover:border-slate-600 disabled:opacity-50"
-                            >
-                              ورود از مسیر محلی
-                            </button>
-                            <input
-                              ref={(el) => {
-                                fileInputs.current[fkey] = el;
-                              }}
-                              type="file"
-                              className="max-w-56 text-xs"
-                            />
-                            <button
-                              type="button"
-                              disabled={busy === fkey}
-                              onClick={() => void handleUpload(m, f)}
-                              className="rounded border border-slate-300 px-2 py-1 text-xs hover:border-slate-600 disabled:opacity-50"
-                            >
-                              ورود از فایل (مرورگر)
-                            </button>
-                          </div>
-                          {msg && (
-                            <div
-                              className={`mt-2 rounded p-2 text-xs ${
-                                msg.ok
-                                  ? 'border border-emerald-300 bg-emerald-50 text-emerald-800'
-                                  : 'border border-red-300 bg-red-50 text-red-700'
-                              }`}
-                            >
-                              {msg.text}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </details>
-
-                {!m.custom && (
-                  <details className="mt-3 rounded border border-slate-200 bg-slate-50 p-3">
-                    <summary className="cursor-pointer text-xs text-slate-600">
-                      نصب پیشرفته model pack (zip دقیقاً مطابق manifest)
-                    </summary>
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      <input
-                        type="text"
-                        dir="ltr"
-                        placeholder="/path/to/model-pack.zip"
-                        value={zipPathInputs[modelKey] ?? ''}
-                        onChange={(e) =>
-                          setZipPathInputs((p) => ({ ...p, [modelKey]: e.target.value }))
-                        }
-                        className="min-w-56 flex-1 rounded border border-slate-300 px-2 py-1 font-mono text-xs"
-                      />
-                      <button
-                        type="button"
-                        disabled={busy === `zip:${modelKey}`}
-                        onClick={() => void handleZipPath(m)}
-                        className="rounded border border-slate-300 px-2 py-1 text-xs hover:border-slate-600 disabled:opacity-50"
-                      >
-                        نصب از مسیر zip
-                      </button>
-                      <input
-                        ref={(el) => {
-                          zipInputs.current[modelKey] = el;
-                        }}
-                        type="file"
-                        accept=".zip,application/zip"
-                        className="max-w-56 text-xs"
-                      />
-                      <button
-                        type="button"
-                        disabled={busy === `zip:${modelKey}`}
-                        onClick={() => void handleZipUpload(m)}
-                        className="rounded border border-slate-300 px-2 py-1 text-xs hover:border-slate-600 disabled:opacity-50"
-                      >
-                        نصب از فایل zip (مرورگر)
-                      </button>
-                    </div>
-                    {messages[`zip:${modelKey}`] && (
-                      <div
-                        className={`mt-2 rounded p-2 text-xs ${
-                          messages[`zip:${modelKey}`].ok
-                            ? 'border border-emerald-300 bg-emerald-50 text-emerald-800'
-                            : 'border border-red-300 bg-red-50 text-red-700'
-                        }`}
-                      >
-                        {messages[`zip:${modelKey}`].text}
-                      </div>
-                    )}
-                  </details>
-                )}
-              </section>
-            );
-          })}
-        </div>
+              )}
+            </section>
+          ))}
+        </>
       )}
     </Layout>
   );

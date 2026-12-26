@@ -1,5 +1,6 @@
 // Engine + model picker built from the engine manifests (no hardcoded engine names).
 import type { EngineDescriptor } from '../types/api';
+import { USAGE_LABELS, usageType } from '../lib/format';
 
 export interface EngineSelectProps {
   engines: EngineDescriptor[];
@@ -60,6 +61,7 @@ export default function EngineSelect({
                   {m.id}
                   {m.default ? ' (پیش‌فرض)' : ''}
                   {installed === true ? ' ✓' : installed === false ? ' (نصب نشده)' : ''}
+                  {` — ${USAGE_LABELS[usageType(m.commercial_use)]}`}
                 </option>
               );
             })}

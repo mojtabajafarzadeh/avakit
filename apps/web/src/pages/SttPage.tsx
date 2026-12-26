@@ -144,7 +144,7 @@ export default function SttPage() {
 
   return (
     <Layout
-      title="تبدیل گفتار به متن (STT)"
+      title="صدا به متن (STT)"
       subtitle="فایل صوتی یا میکروفون مرورگر را به متن فارسی/انگلیسی با زمان‌بندی تبدیل کنید."
       currentPath="/stt"
     >
@@ -157,7 +157,7 @@ export default function SttPage() {
       <section className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
         <h2 className="mb-3 text-base font-semibold">۱. انتخاب هسته و تنظیمات</h2>
         {sel.engines.length === 0 ? (
-          <NoEngineNotice kindLabel="تبدیل گفتار به متن" />
+          <NoEngineNotice kindLabel="صدا به متن" />
         ) : (
           <>
             <EngineSelect
