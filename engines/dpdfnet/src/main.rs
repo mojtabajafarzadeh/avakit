@@ -142,7 +142,7 @@ impl Engine for DpdfnetEngine {
         // state on a failed `load`, so dropping the old model here would desync it from host).
         let mut new_offline: Option<OfflineSpeechDenoiser> = None;
         let mut new_online: Option<OnlineSpeechDenoiser> = None;
-        let mut new_rate = self.sample_rate;
+        let new_rate: i32;
         match mode {
             DenoiseMode::Offline => {
                 let config = OfflineSpeechDenoiserConfig { model: model_cfg };

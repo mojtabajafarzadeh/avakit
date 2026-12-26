@@ -93,7 +93,7 @@ def test_preview_lists_tree_files_and_skips_hidden():
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/models/owner/repo":
+        if request.url.path in ("/api/models/owner/repo", "/api/models/owner/repo/revision/main"):
             return httpx.Response(200, json={"sha": COMMIT, "cardData": {"license": "apache-2.0"}})
         if request.url.path == f"/api/models/owner/repo/tree/{COMMIT}/folder":
             assert request.url.params.get("recursive") == "true"

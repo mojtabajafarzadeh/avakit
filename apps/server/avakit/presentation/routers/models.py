@@ -41,7 +41,7 @@ def _find_model(
 def _status_dict(state: AppState, desc: EngineDescriptor, st: Any) -> dict[str, Any]:
     d = st.to_dict()
     d["kind"] = desc.manifest.kind
-    d["state"] = state.models.get_state(desc.id, st.model_id)
+    d["state"] = state.models.state_for(desc, st)
     d["active"] = state.models.is_active(desc.id, st.model_id)
     return d
 

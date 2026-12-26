@@ -644,9 +644,16 @@ async def run_job_task(
                 else:
                     break
 
-            job.partial_committed = last_res.get("committed", job.partial_committed)
-            job.partial_provisional = last_res.get("provisional", "")
             status = last_res.get("status")
+            if page_count > 1:
+                # Multi-page (PDF OCR): partial_committed holds the finished pages; the last
+                # page may have been cancelled or failed, in which case its (empty) committed
+                # text must not wipe the previous pages.
+                job.partial_committed = "\n\n".join(page_texts)
+                job.partial_provisional = ""
+            else:
+                job.partial_committed = last_res.get("committed", job.partial_committed)
+                job.partial_provisional = last_res.get("provisional", "")
             if status == "done":
                 last_result = last_res.get("result") or {}
                 if page_count > 1:
@@ -661,7 +668,6 @@ async def run_job_task(
                     }
                 else:
                     job.result = last_result
-                job.status = JobStatus.DONE
                 try:
                     # Encoding a long WAV is CPU work: keep it off the event loop.
                     await asyncio.to_thread(
@@ -670,6 +676,9 @@ async def run_job_task(
                 except DomainError as e:
                     log.error("could not store artifact for job %s: %s", job.id, e.message)
                     job.artifact_error = e.message
+                # Status is set only after the artifact is stored, so a client that polls
+                # GET /api/jobs/{id} until status == done always sees artifact_id (and text).
+                job.status = JobStatus.DONE
             elif status == "cancelled":
                 job.status = JobStatus.CANCELLED
             else:

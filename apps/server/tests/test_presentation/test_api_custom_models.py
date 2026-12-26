@@ -77,7 +77,11 @@ class _HfServer:
                     rev = path.rsplit("/", 1)[-1]
                     if rev not in ("main", outer.commit):
                         return self._json(404, {"error": "no revision"})
-                    return self._json(200, {"sha": outer.commit})
+                    # Real HF returns cardData on the revision endpoint too.
+                    return self._json(
+                        200,
+                        {"sha": outer.commit, "cardData": {"license": outer.license_id}},
+                    )
                 if path.startswith(f"/api/models/{outer.repo}/tree/"):
                     rest = path[len(f"/api/models/{outer.repo}/tree/"):]
                     sha, _, subdir = rest.partition("/")

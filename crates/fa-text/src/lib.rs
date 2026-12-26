@@ -174,7 +174,9 @@ fn replace_unit(text: &str, from: &str, to: &str) -> String {
     let mut rest = text;
     while let Some(pos) = rest.find(from) {
         out.push_str(&rest[..pos]);
-        if let Some(c) = out.chars().last() && !c.is_whitespace() {
+        if let Some(c) = out.chars().last()
+            && !c.is_whitespace()
+        {
             out.push(' ');
         }
         out.push_str(to);
