@@ -10,6 +10,12 @@
 //! Output: `audio_out` frames (24 kHz mono f32 LE, chunked by pokka), then one `result` with
 //! `text` and `meta.sample_rate = 24000`.
 //!
+//! Tuning: all `GenParams` fields (`temp`, `seed`, `eos_threshold`, `steps_after_eos`,
+//! `min_steps_before_eos`, `max_steps`, `chunk_frames`) are read from the job params; `language`,
+//! `voice` + `voice_variety` (voice preset/language + accent/variety for voice and the frontend
+//! lexicon), `normalize` and `voice_clone`/`voice_consent` control the text and voice. `load`
+//! reads `threads` and `q8_flow` (quantize dense flow matmuls to q8 in memory).
+//!
 //! Threads: pokka-core's global CPU pool (`rust/pokka-core/src/pool.rs::desired_workers`) reads
 //! the `RAYON_NUM_THREADS` environment variable on first use (clamped 1..=64); there is no
 //! public thread-count API. `load` sets it from `params.threads` (default 4) BEFORE any model
@@ -39,9 +45,11 @@ struct PokkaEngine {
     frontend: Option<PokkaFrontend>,
     bundle_dir: PathBuf,
     threads: usize,
+    q8_flow: bool,
     text: String,
     lang: String,
     voice: String,
+    voice_variety: String,
     params: GenParams,
     normalize: bool,
     voice_clone: bool,
@@ -56,9 +64,11 @@ impl Default for PokkaEngine {
             frontend: None,
             bundle_dir: PathBuf::new(),
             threads: DEFAULT_THREADS,
+            q8_flow: false,
             text: String::new(),
             lang: "fa".into(),
             voice: "fa".into(),
+            voice_variety: String::new(),
             params: GenParams::default(),
             normalize: true,
             voice_clone: false,
@@ -128,7 +138,12 @@ impl Engine for PokkaEngine {
                 ),
             )
         })?;
-        let model = PokkaModel::from_dir(&bundle, false)
+        let q8_flow = ctx
+            .params
+            .get("q8_flow")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let model = PokkaModel::from_dir(&bundle, q8_flow)
             .map_err(|e| EngineError::new("model_load_failed", e))?;
         let frontend = PokkaFrontend::from_bundle_dir(&bundle)
             .map_err(|e| EngineError::new("model_load_failed", e))?;
@@ -136,6 +151,7 @@ impl Engine for PokkaEngine {
         self.frontend = Some(frontend);
         self.bundle_dir = bundle;
         self.threads = threads;
+        self.q8_flow = q8_flow;
         Ok(())
     }
 
@@ -157,6 +173,8 @@ impl Engine for PokkaEngine {
         let voice = params
             .get("voice")
             .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
             .unwrap_or("fa")
             .to_string();
         let mut gp = GenParams::default();
@@ -166,9 +184,48 @@ impl Engine for PokkaEngine {
             }
             gp.temp = t as f32;
         }
+        if let Some(v) = params.get("eos_threshold").and_then(Value::as_f64) {
+            if !(-10.0..=0.0).contains(&v) {
+                return Err(EngineError::new("invalid_input", "eos_threshold must be in -10..=0"));
+            }
+            gp.eos_threshold = v as f32;
+        }
+        if let Some(v) = params.get("steps_after_eos").and_then(Value::as_u64) {
+            if v > 16 {
+                return Err(EngineError::new("invalid_input", "steps_after_eos must be in 0..=16"));
+            }
+            gp.steps_after_eos = v as usize;
+        }
+        if let Some(v) = params.get("min_steps_before_eos").and_then(Value::as_u64) {
+            if v > 128 {
+                return Err(EngineError::new(
+                    "invalid_input",
+                    "min_steps_before_eos must be in 0..=128",
+                ));
+            }
+            gp.min_steps_before_eos = v as usize;
+        }
+        if let Some(v) = params.get("max_steps").and_then(Value::as_u64) {
+            if !(16..=2000).contains(&v) {
+                return Err(EngineError::new("invalid_input", "max_steps must be in 16..=2000"));
+            }
+            gp.max_steps = v as usize;
+        }
+        if let Some(v) = params.get("chunk_frames").and_then(Value::as_u64) {
+            if !(1..=64).contains(&v) {
+                return Err(EngineError::new("invalid_input", "chunk_frames must be in 1..=64"));
+            }
+            gp.chunk_frames = v as usize;
+        }
         if let Some(seed) = params.get("seed").and_then(Value::as_u64) {
             gp.seed = seed;
         }
+        let voice_variety = params
+            .get("voice_variety")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
         self.normalize = params
             .get("normalize")
             .and_then(Value::as_bool)
@@ -191,6 +248,7 @@ impl Engine for PokkaEngine {
         self.reference.clear();
         self.lang = lang;
         self.voice = voice;
+        self.voice_variety = voice_variety;
         self.params = gp;
         self.text.clear();
         Ok(())
@@ -264,7 +322,12 @@ impl Engine for PokkaEngine {
         } else {
             raw_text.clone()
         };
-        let tokens = frontend.encode(&self.lang, &spoken_text, None);
+        let variety = if self.voice_variety.is_empty() {
+            None
+        } else {
+            Some(self.voice_variety.as_str())
+        };
+        let tokens = frontend.encode(&self.lang, &spoken_text, variety);
         if tokens.is_empty() {
             return Err(EngineError::new(
                 "invalid_input",
@@ -306,7 +369,7 @@ impl Engine for PokkaEngine {
         };
         let (voice_frames, voice_latents): (usize, &[f32]) = match &cloned {
             Some((frames, latents)) => (*frames, latents.as_slice()),
-            None => model.resolve_voice(&self.voice, None).map_err(|e| {
+            None => model.resolve_voice(&self.voice, variety).map_err(|e| {
                 EngineError::new(
                     "invalid_model",
                     format!("voice `{}` not available: {e}", self.voice),
@@ -347,11 +410,13 @@ impl Engine for PokkaEngine {
                 "sample_rate": OUTPUT_RATE,
                 "language": self.lang,
                 "voice": if self.voice_clone { "clone" } else { self.voice.as_str() },
+                "voice_variety": self.voice_variety,
                 "voice_clone": self.voice_clone,
                 "voice_frames": voice_frames,
                 "reference_samples": self.reference.len(),
                 "samples": samples_total,
                 "threads": self.threads,
+                "q8_flow": self.q8_flow,
                 "bundle": self.bundle_dir.display().to_string(),
             }
         });

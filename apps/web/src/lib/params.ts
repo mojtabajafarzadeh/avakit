@@ -30,6 +30,15 @@ export function engineAcceptsTypes(engine: EngineDescriptor | null | undefined):
   return engine ? engine.accepts.map((a) => a.type) : [];
 }
 
+/** File names declared for one model of the engine (used to suggest values like voice presets). */
+export function modelFileNames(
+  engine: EngineDescriptor | null | undefined,
+  modelId: string,
+): string[] {
+  const model = engine?.models.find((m) => m.id === modelId);
+  return model ? model.files.map((f) => f.name) : [];
+}
+
 export const AUDIO_FILE_ACCEPT = '.wav,.mp3,.ogg,.opus,.flac,.m4a,.aac,.webm,audio/*';
 export const IMAGE_OR_PDF_FILE_ACCEPT = '.png,.jpg,.jpeg,.webp,.tiff,.tif,.pdf,image/*,application/pdf';
 export const IMAGE_FILE_ACCEPT = '.png,.jpg,.jpeg,.webp,.tiff,.tif,image/*';
@@ -47,19 +56,30 @@ export function isPdfExt(name: string): boolean {
 }
 
 export function paramLabel(key: string, schema: ParamSchema): string {
+  if (schema.label) return schema.label;
   const labels: Record<string, string> = {
     threads: 'تعداد thread',
     beam: 'beam',
     language: 'زبان',
     voice: 'صدا',
+    voice_variety: 'گونه/لهجه صدای پیش‌فرض',
     voice_clone: 'کپی صدا (voice cloning) از فایل صوتی',
     voice_consent: 'اجازه صاحب صدا را دارم',
+    normalize: 'نرمال‌سازی متن فارسی',
     temp: 'دمای نمونه‌گیری (temp)',
     seed: 'seed',
+    eos_threshold: 'آستانه توقف (EOS)',
+    steps_after_eos: 'گام‌های پس از توقف',
+    min_steps_before_eos: 'حداقل گام پیش از توقف',
+    max_steps: 'حداکثر گام‌های تولید',
+    chunk_frames: 'اندازه قطعه خروجی (فریم)',
+    q8_flow: 'کوانتایز q8 شبکه flow',
+    decode_rtf: 'نسبت زمان بازرمزگشایی (decode_rtf)',
     mode: 'حالت',
     attenuation_limit_db: 'محدودیت تضعیف (dB)',
     single: 'حالت تک‌تشخیص (single)',
     reader: 'فایل خواننده (reader)',
+    parallel: 'اجرای موازی مسیرهای تشخیص',
   };
   return labels[key] ?? schema.description ?? key;
 }

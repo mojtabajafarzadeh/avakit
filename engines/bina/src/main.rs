@@ -9,7 +9,8 @@
 //! `load`: `model_dir` contains `vocab.json`, `vocab_bidi.json`, `reader.onnx`
 //! (or `reader.int8.onnx`), `det_main.onnx`, `det_print.onnx`.
 //! Params: `threads` (default 4), `single` (bool, default false: main detector only),
-//! `reader` (string, default `reader.onnx`).
+//! `parallel` (bool, default true: run both detector branches at once; `BINA_SEQUENTIAL` env
+//! forces sequential), `reader` (string, default `reader.onnx`).
 //! Input: `file_in` with an image path (PNG/JPEG/WebP/TIFF). PDF pages are rendered to
 //! PNG by the host (pypdfium2) before being sent here.
 //! Output: `result` with `text` and `lines[]` (`box`, `text`, `confidence`, `detector`).
@@ -560,7 +561,13 @@ struct Microscopy {
 }
 
 impl Microscopy {
-    fn new(dir: &Path, single: bool, reader_file: &str, threads: usize) -> Result<Self> {
+    fn new(
+        dir: &Path,
+        single: bool,
+        reader_file: &str,
+        threads: usize,
+        parallel: bool,
+    ) -> Result<Self> {
         let vocab: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("vocab.json"))?)?;
         let alpha: Vec<String> = vocab["chars"]
             .as_array()
@@ -597,7 +604,7 @@ impl Microscopy {
             dets,
             alpha,
             bidi: Bidi { kind, mark },
-            parallel: std::env::var("BINA_SEQUENTIAL").is_err(),
+            parallel,
         })
     }
 
@@ -954,8 +961,13 @@ impl Engine for BinaEngine {
                 format!("missing model file `det_print.onnx` in {}", ctx.model_dir),
             ));
         }
+        let parallel = ctx
+            .params
+            .get("parallel")
+            .and_then(|v| v.as_bool())
+            .unwrap_or_else(|| std::env::var("BINA_SEQUENTIAL").is_err());
         engine::init(threads);
-        let ocr = Microscopy::new(dir, single, &reader, threads)
+        let ocr = Microscopy::new(dir, single, &reader, threads, parallel)
             .map_err(|e| EngineError::new("model_load_failed", format!("{e:#}")))?;
         self.ocr = Some(ocr);
         self.single = single;

@@ -50,8 +50,35 @@
     }
   ],
   "params": {
-    "threads": {"type": "integer", "default": 4, "min": 1, "max": 16},
-    "single": {"type": "boolean", "default": false},
-    "reader": {"type": "enum", "default": "reader.onnx", "options": ["reader.onnx"]}
+    "single": {
+      "type": "boolean",
+      "default": false,
+      "label": "حالت تک‌تشخیص (single)",
+      "description": "فقط تشخیصگر اصلی اجرا می‌شود و مسیر تشخیص چاپ نادیده گرفته می‌شود."
+    },
+    "threads": {
+      "type": "integer",
+      "default": 4,
+      "min": 1,
+      "max": 16,
+      "label": "تعداد thread",
+      "description": "تعداد threadهای CPU برای هر نشست ONNX Runtime.",
+      "advanced": true
+    },
+    "parallel": {
+      "type": "boolean",
+      "default": true,
+      "label": "اجرای موازی مسیرهای تشخیص",
+      "description": "دو مسیر تشخیصگر (اصلی و چاپ) هم‌زمان اجرا می‌شوند؛ در صورت مصرف زیاد CPU خاموش کنید.",
+      "advanced": true
+    },
+    "reader": {
+      "type": "enum",
+      "default": "reader.onnx",
+      "options": ["reader.onnx"],
+      "label": "فایل خواننده (reader)",
+      "description": "فایل مدل خوانندهٔ متن در پوشهٔ مدل.",
+      "advanced": true
+    }
   }
 }

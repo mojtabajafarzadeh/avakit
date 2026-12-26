@@ -25,7 +25,7 @@ import { useTerminalJobSync } from '../hooks/useTerminalJobSync';
 import { useMicSession } from '../hooks/useMicSession';
 import { useMicSettings } from '../hooks/useMicSettings';
 import { useLiveAudio } from '../hooks/useLiveAudio';
-import { AUDIO_FILE_ACCEPT, cleanParams, engineAudioRate } from '../lib/params';
+import { AUDIO_FILE_ACCEPT, cleanParams, engineAudioRate, modelFileNames } from '../lib/params';
 import { formatBytes, formatDuration } from '../lib/format';
 import type { ArtifactSummary, Job } from '../types/api';
 
@@ -224,6 +224,7 @@ export default function DenoisePage() {
                   disabled={
                     stream.starting || mic.phase === 'recording' || mic.phase === 'connecting'
                   }
+                  modelFiles={modelFileNames(sel.engine, sel.modelId)}
                 />
                 <button
                   type="button"

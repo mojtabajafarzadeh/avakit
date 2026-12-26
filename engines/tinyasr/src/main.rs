@@ -97,6 +97,7 @@ impl TinyasrEngine {
         models: Arc<Models>,
         langs: Vec<String>,
         beam: usize,
+        decode_rtf: f32,
         job: JobContext,
     ) -> JobWorker {
         let (tx, rx): (Sender<WorkerMsg>, Receiver<WorkerMsg>) = channel();
@@ -107,7 +108,7 @@ impl TinyasrEngine {
                 let opt = Options {
                     start_lang: langs.first().cloned().unwrap_or_default(),
                     clock: None,
-                    decode_rtf: 0.1,
+                    decode_rtf,
                     beam: beam.max(1),
                 };
                 let mut session = Session::new(&models, &lang_refs, opt);
@@ -277,10 +278,18 @@ impl Engine for TinyasrEngine {
                 format!("unsupported language `{lang}`"),
             ));
         }
+        let decode_rtf = match params.get("decode_rtf").and_then(Value::as_f64) {
+            Some(v) if (0.01..=1.0).contains(&v) => v as f32,
+            Some(_) => {
+                return Err(EngineError::new("invalid_input", "decode_rtf must be in 0.01..=1.0"));
+            }
+            None => 0.1,
+        };
         let worker = Self::start_worker(
             Arc::clone(models),
             vec![lang.to_string()],
             self.beam,
+            decode_rtf,
             job.clone(),
         );
         self.worker = Some(worker);

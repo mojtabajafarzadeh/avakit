@@ -70,25 +70,41 @@
     }
   ],
   "params": {
-    "threads": {
-      "type": "integer",
-      "default": 4,
-      "min": 1,
-      "max": 16
-    },
-    "beam": {
-      "type": "integer",
-      "default": 4,
-      "min": 1,
-      "max": 8
-    },
     "language": {
       "type": "enum",
       "default": "fa",
       "options": [
         "fa",
         "en"
-      ]
+      ],
+      "label": "زبان",
+      "description": "زبان گفتار ورودی"
+    },
+    "beam": {
+      "type": "integer",
+      "default": 4,
+      "min": 1,
+      "max": 8,
+      "label": "beam",
+      "description": "عرض beam در بازرمزگشایی جمله باز؛ ۱ یعنی حریصانه (سریع‌ترین)."
+    },
+    "threads": {
+      "type": "integer",
+      "default": 4,
+      "min": 1,
+      "max": 16,
+      "label": "تعداد thread",
+      "description": "تعداد threadهای CPU برای مراحل سنگین مدل.",
+      "advanced": true
+    },
+    "decode_rtf": {
+      "type": "number",
+      "default": 0.1,
+      "min": 0.01,
+      "max": 1.0,
+      "label": "نسبت زمان بازرمزگشایی (decode_rtf)",
+      "description": "تخمین زمان بازرمزگشایی نسبت به طول صدا برای فاصله‌گذاری بازخوانی جمله باز؛ کمتر: بازخوانی بیشتر و دقیق‌تر، بیشتر: سبک‌تر.",
+      "advanced": true
     }
   }
 }

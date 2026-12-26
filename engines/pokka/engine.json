@@ -170,45 +170,128 @@
     }
   ],
   "params": {
-    "threads": {
-      "type": "integer",
-      "default": 4,
-      "min": 1,
-      "max": 16
-    },
     "language": {
       "type": "enum",
       "default": "fa",
       "options": [
         "fa",
         "en"
-      ]
+      ],
+      "label": "زبان",
+      "description": "زبان متن ورودی برای تلفظ (فارسی یا انگلیسی)"
     },
     "voice": {
       "type": "string",
-      "default": "fa"
+      "default": "fa",
+      "label": "صدا (voice)",
+      "description": "شناسه صدای آماده یا کد زبان؛ fa در همهٔ مدل‌ها هست و مدل pokka-q8 شناسه‌های بیشتری مثل en، en-us-f، en-us-m، en-gb-m، en-gb-f، en-au-m دارد. اگر شناسه دقیق نباشد، صدای پیش‌فرض همان زبان/گونه انتخاب می‌شود.",
+      "choices_from": {
+        "from": "model_files",
+        "prefix": "voices/presets/",
+        "suffix": ".safetensors"
+      }
     },
     "voice_clone": {
       "type": "boolean",
       "default": false,
-      "description": "clone the voice from an audio reference clip (24 kHz mono, up to 5 seconds) instead of using the preset `voice`"
+      "label": "کپی صدا از فایل صوتی",
+      "description": "به‌جای صدای آماده، صدا از یک کلیپ مرجع ۲۴ کیلوهرتز مونو (حداکثر ۵ ثانیه) کپی می‌شود."
     },
     "voice_consent": {
       "type": "boolean",
       "default": false,
-      "description": "I have permission from the speaker of the voice reference (required when voice_clone=true)"
+      "label": "اجازه صاحب صدا را دارم",
+      "description": "هنگام فعال بودن کپی صدا الزامی است."
+    },
+    "normalize": {
+      "type": "boolean",
+      "default": true,
+      "label": "نرمال‌سازی متن فارسی",
+      "description": "پیش از تلفظ، متن فارسی نرمال‌سازی می‌شود (ارقام، نیم‌فاصله و ...)."
     },
     "temp": {
       "type": "number",
       "default": 0.25,
       "min": 0.0,
-      "max": 1.5
+      "max": 1.5,
+      "label": "دمای نمونه‌گیری (temp)",
+      "description": "کمتر: صدای پایدارتر؛ بیشتر: تنوع بیشتر در گفتار."
     },
     "seed": {
       "type": "integer",
       "default": 470,
       "min": 0,
-      "max": 4294967295
+      "max": 4294967295,
+      "label": "بذر تصادفی (seed)",
+      "description": "با seed و متن یکسان، خروجی تکرارپذیر است."
+    },
+    "threads": {
+      "type": "integer",
+      "default": 4,
+      "min": 1,
+      "max": 16,
+      "label": "تعداد thread",
+      "description": "تعداد threadهای CPU هسته (۱ تا ۱۶).",
+      "advanced": true
+    },
+    "q8_flow": {
+      "type": "boolean",
+      "default": false,
+      "label": "کوانتایز q8 شبکه flow",
+      "description": "وزن‌های متراکم شبکه flow هنگام بارگذاری به q8 کوانتایز می‌شوند (حافظه و پهنای باند کمتر؛ ممکن است کیفیت کمی تغییر کند).",
+      "advanced": true
+    },
+    "voice_variety": {
+      "type": "string",
+      "default": "",
+      "label": "گونه/لهجه (variety)",
+      "description": "گونه/لهجه صدا و تلفظ انگلیسی: en-US، en-GB یا en-AU. برای صدای پیش‌فرض همان گونه و دیکشنری تلفظ متن استفاده می‌شود؛ وقتی voice شناسهٔ دقیق نیست روی انتخاب صدا هم اثر دارد. خالی: پیش‌فرض.",
+      "advanced": true
+    },
+    "eos_threshold": {
+      "type": "number",
+      "default": -4.0,
+      "min": -10.0,
+      "max": 0.0,
+      "label": "آستانه توقف (eos_threshold)",
+      "description": "آستانه لاجیت پایان جمله؛ بالاتر (مثلاً -2) جمله را زودتر و پایین‌تر (-6) دیرتر تمام می‌کند.",
+      "advanced": true
+    },
+    "steps_after_eos": {
+      "type": "integer",
+      "default": 2,
+      "min": 0,
+      "max": 16,
+      "label": "گام‌های پس از تشخیص پایان",
+      "description": "تعداد گام‌های تولید صدا پس از تشخیص پایان جمله (برای نبریدن انتهای واژه).",
+      "advanced": true
+    },
+    "min_steps_before_eos": {
+      "type": "integer",
+      "default": 6,
+      "min": 0,
+      "max": 128,
+      "label": "حداقل گام پیش از پایان",
+      "description": "تا این تعداد گام، جمله نمی‌تواند تمام شود (مناسب جمله‌های کوتاه).",
+      "advanced": true
+    },
+    "max_steps": {
+      "type": "integer",
+      "default": 300,
+      "min": 16,
+      "max": 2000,
+      "label": "حداکثر گام‌های تولید",
+      "description": "سقف گام‌های تولید صدا برای هر درخواست؛ هر گام حدود ۸۰ میلی‌ثانیه صدا می‌سازد.",
+      "advanced": true
+    },
+    "chunk_frames": {
+      "type": "integer",
+      "default": 4,
+      "min": 1,
+      "max": 64,
+      "label": "اندازه قطعه خروجی (چند فریم)",
+      "description": "تعداد فریم در هر قطعه PCM ارسالی؛ کوچک‌تر: شروع پخش زودتر ولی ارسال‌های بیشتر.",
+      "advanced": true
     }
   }
 }

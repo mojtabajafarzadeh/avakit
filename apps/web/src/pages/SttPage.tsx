@@ -19,7 +19,7 @@ import { useJobStream } from '../hooks/useJobStream';
 import { useTerminalJobSync } from '../hooks/useTerminalJobSync';
 import { useMicSession } from '../hooks/useMicSession';
 import { useMicSettings } from '../hooks/useMicSettings';
-import { AUDIO_FILE_ACCEPT, cleanParams } from '../lib/params';
+import { AUDIO_FILE_ACCEPT, cleanParams, modelFileNames } from '../lib/params';
 import { copyText } from '../lib/download';
 import { formatBytes, formatDuration } from '../lib/format';
 import type { ArtifactSummary, Job } from '../types/api';
@@ -181,6 +181,7 @@ export default function SttPage() {
                   disabled={
                     stream.starting || mic.phase === 'recording' || mic.phase === 'connecting'
                   }
+                  modelFiles={modelFileNames(sel.engine, sel.modelId)}
                 />
                 <button
                   type="button"

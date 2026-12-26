@@ -34,6 +34,30 @@ fn parses_plan_example() {
 }
 
 #[test]
+fn parses_param_label_and_advanced() {
+    let s = GOOD.replace(
+        "\"threads\": {\"type\": \"integer\", \"default\": 4, \"min\": 1, \"max\": 16}",
+        "\"threads\": {\"type\": \"integer\", \"default\": 4, \"label\": \"تعداد thread\", \"advanced\": true}",
+    );
+    let m = EngineManifest::from_json_str(&s).unwrap();
+    assert_eq!(m.params["threads"].label.as_deref(), Some("تعداد thread"));
+    assert!(m.params["threads"].advanced);
+}
+
+#[test]
+fn parses_param_choices_from() {
+    let s = GOOD.replace(
+        "\"threads\": {\"type\": \"integer\", \"default\": 4, \"min\": 1, \"max\": 16}",
+        "\"voice\": {\"type\": \"string\", \"choices_from\": {\"from\": \"model_files\", \"prefix\": \"voices/presets/\", \"suffix\": \".safetensors\"}}",
+    );
+    let m = EngineManifest::from_json_str(&s).unwrap();
+    let cf = m.params["voice"].choices_from.as_ref().unwrap();
+    assert_eq!(cf.from, "model_files");
+    assert_eq!(cf.prefix.as_deref(), Some("voices/presets/"));
+    assert_eq!(cf.suffix.as_deref(), Some(".safetensors"));
+}
+
+#[test]
 fn rejects_bad_protocol() {
     let s = GOOD.replace("\"protocol\": 1", "\"protocol\": 2");
     assert!(matches!(

@@ -72,6 +72,17 @@ pub enum ParamType {
     Enum,
 }
 
+/// Suggestion source for a string param: values extracted from the selected model's file names
+/// (`{"from":"model_files","prefix":"voices/presets/","suffix":".safetensors"}`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ParamChoicesFrom {
+    pub from: String,
+    #[serde(default)]
+    pub prefix: Option<String>,
+    #[serde(default)]
+    pub suffix: Option<String>,
+}
+
 /// One parameter schema entry. UI builds the form from this.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EngineParam {
@@ -85,8 +96,17 @@ pub struct EngineParam {
     pub max: Option<f64>,
     #[serde(default)]
     pub options: Option<Vec<serde_json::Value>>,
+    /// Human label for the UI (`label` is preferred over the host/UI fallback map).
+    #[serde(default)]
+    pub label: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
+    /// Specialized tuning knobs are shown under a collapsed "more settings" section.
+    #[serde(default)]
+    pub advanced: bool,
+    /// Optional suggestions derived from the selected model's files.
+    #[serde(default)]
+    pub choices_from: Option<ParamChoicesFrom>,
 }
 
 /// True for a non-empty relative path using `/` separators with no `.`, `..`, `\\`, `:` or

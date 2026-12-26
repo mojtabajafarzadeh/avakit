@@ -22,7 +22,15 @@ export interface ParamSchema {
   min?: number;
   max?: number;
   options?: unknown[];
+  label?: string | null;
   description?: string;
+  advanced?: boolean;
+  /** Suggest values derived from the selected model's files (e.g. voice presets). */
+  choices_from?: {
+    from: 'model_files';
+    prefix?: string;
+    suffix?: string;
+  } | null;
 }
 
 export interface EngineDescriptor {

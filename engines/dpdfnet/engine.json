@@ -34,18 +34,6 @@
     }
   ],
   "params": {
-    "threads": {
-      "type": "integer",
-      "default": 4,
-      "min": 1,
-      "max": 16
-    },
-    "attenuation_limit_db": {
-      "type": "number",
-      "default": 0.0,
-      "min": 0.0,
-      "max": 60.0
-    },
     "mode": {
       "type": "enum",
       "default": "offline",
@@ -53,7 +41,25 @@
         "offline",
         "streaming"
       ],
-      "description": "offline: whole-file DPDFNet (best quality); streaming: OnlineSpeechDenoiser emits audio while input arrives"
+      "label": "حالت پردازش",
+      "description": "offline: کل فایل یکجا (بهترین کیفیت)؛ streaming: خروجی هم‌زمان با رسیدن صدا."
+    },
+    "attenuation_limit_db": {
+      "type": "number",
+      "default": 0.0,
+      "min": 0.0,
+      "max": 60.0,
+      "label": "محدودیت تضعیف (dB)",
+      "description": "حداکثر تضعیف نویز به دسی‌بل؛ ۰ یعنی بدون محدودیت."
+    },
+    "threads": {
+      "type": "integer",
+      "default": 4,
+      "min": 1,
+      "max": 16,
+      "label": "تعداد thread",
+      "description": "تعداد threadهای CPU برای اجرای مدل.",
+      "advanced": true
     }
   }
 }
