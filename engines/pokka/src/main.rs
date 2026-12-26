@@ -186,13 +186,19 @@ impl Engine for PokkaEngine {
         }
         if let Some(v) = params.get("eos_threshold").and_then(Value::as_f64) {
             if !(-10.0..=0.0).contains(&v) {
-                return Err(EngineError::new("invalid_input", "eos_threshold must be in -10..=0"));
+                return Err(EngineError::new(
+                    "invalid_input",
+                    "eos_threshold must be in -10..=0",
+                ));
             }
             gp.eos_threshold = v as f32;
         }
         if let Some(v) = params.get("steps_after_eos").and_then(Value::as_u64) {
             if v > 16 {
-                return Err(EngineError::new("invalid_input", "steps_after_eos must be in 0..=16"));
+                return Err(EngineError::new(
+                    "invalid_input",
+                    "steps_after_eos must be in 0..=16",
+                ));
             }
             gp.steps_after_eos = v as usize;
         }
@@ -207,13 +213,19 @@ impl Engine for PokkaEngine {
         }
         if let Some(v) = params.get("max_steps").and_then(Value::as_u64) {
             if !(16..=2000).contains(&v) {
-                return Err(EngineError::new("invalid_input", "max_steps must be in 16..=2000"));
+                return Err(EngineError::new(
+                    "invalid_input",
+                    "max_steps must be in 16..=2000",
+                ));
             }
             gp.max_steps = v as usize;
         }
         if let Some(v) = params.get("chunk_frames").and_then(Value::as_u64) {
             if !(1..=64).contains(&v) {
-                return Err(EngineError::new("invalid_input", "chunk_frames must be in 1..=64"));
+                return Err(EngineError::new(
+                    "invalid_input",
+                    "chunk_frames must be in 1..=64",
+                ));
             }
             gp.chunk_frames = v as usize;
         }

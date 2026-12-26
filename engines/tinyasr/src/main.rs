@@ -281,7 +281,10 @@ impl Engine for TinyasrEngine {
         let decode_rtf = match params.get("decode_rtf").and_then(Value::as_f64) {
             Some(v) if (0.01..=1.0).contains(&v) => v as f32,
             Some(_) => {
-                return Err(EngineError::new("invalid_input", "decode_rtf must be in 0.01..=1.0"));
+                return Err(EngineError::new(
+                    "invalid_input",
+                    "decode_rtf must be in 0.01..=1.0",
+                ));
             }
             None => 0.1,
         };
