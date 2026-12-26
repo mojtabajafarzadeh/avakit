@@ -315,7 +315,6 @@ impl Engine for PokkaEngine {
         };
 
         let mut samples_total: usize = 0;
-        let mut stop = false;
         {
             let out = &job;
             model.stream_until(
@@ -339,9 +338,6 @@ impl Engine for PokkaEngine {
         if job.is_cancelled() {
             // runtime will emit the single `cancelled` terminal; no result is sent.
             return Ok(());
-        }
-        if stop {
-            let _ = &mut stop;
         }
         let result = json!({
             "text": spoken_text,

@@ -169,7 +169,6 @@ export default function DenoisePage() {
       engine_id: sel.engine.id,
       model_id: sel.engine.models.length > 0 ? sel.modelId : null,
       params: cleanParams(params),
-      rate: micSettings.mic_sample_rate,
       deviceLabel: micSettings.mic_device_label,
     });
   }
@@ -453,6 +452,7 @@ export default function DenoisePage() {
               color="#0ea5e9"
               loading={afterLoading}
               label="موج خروجی"
+              rate={targetRate}
             />
             {afterMediaUrl ? (
               <AudioPlayer src={afterMediaUrl} label="پخش خروجی تمیز (B)" />

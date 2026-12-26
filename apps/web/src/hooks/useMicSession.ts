@@ -146,7 +146,26 @@ export function useMicSession(
           }));
           done();
         };
-        ws.onclose = () => {
+        ws.onclose = (e: CloseEvent) => {
+          // If the socket closed before `mic://started` (invalid token 4401, bad handshake,
+          // server down), leave the 'connecting' phase so the UI shows the error and can retry.
+          setState((s) => {
+            if (s.phase !== 'connecting') return s;
+            const message =
+              e.code === 4401
+                ? 'توکن نشست نامعتبر است؛ توکن را از منوی بالا وارد کنید.'
+                : e.code === 4400
+                  ? 'درخواست شروع ضبط نامعتبر بود.'
+                  : 'اتصال WebSocket صوت بسته شد.';
+            return {
+              ...s,
+              phase: 'closed',
+              error: s.error ?? {
+                code: e.code === 4401 ? 'forbidden' : 'connect_failed',
+                message,
+              },
+            };
+          });
           done();
         };
         ws.onmessage = (e: MessageEvent) => {
@@ -209,6 +228,9 @@ export function useMicSession(
               error: { code: String(ev.code ?? 'error'), message: String(ev.message ?? '') },
             }));
             onEventRef.current(ev);
+            // A mic://error before mic://started is followed by the server closing the socket;
+            // release the start() promise here as well so a lost close cannot hang it.
+            done();
             return;
           }
           if (event === 'mic://closed') {

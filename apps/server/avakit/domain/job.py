@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from array import array
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -31,7 +32,9 @@ class Job:
     finished_at: float | None = None
     partial_committed: str = ""
     partial_provisional: str = ""
-    audio_out: list[float] = field(default_factory=list)
+    # f32 samples from `audio_out`; `array("f")` keeps 30 minutes of 16 kHz audio at ~115 MB
+    # instead of hundreds of MB of Python float objects.
+    audio_out: array = field(default_factory=lambda: array("f"))
     audio_rate: int | None = None
     result: dict[str, Any] | None = None
     error_code: str | None = None

@@ -120,7 +120,8 @@ def test_settings_get_defaults_and_paths(client):
     assert v["max_upload_bytes"] == 512 * 1024 * 1024
     assert v["pdf_render_dpi"] == 200
     assert v["max_pdf_pages"] == 200
-    assert v["preview_audio_rate"] == 16000
+    assert "preview_audio_rate" not in v
+    assert "log_level" not in v
     assert "pipelines_seeded" not in v
     assert d["data_dir"].endswith("/data")
     assert d["engines_dir"].endswith("/engines")

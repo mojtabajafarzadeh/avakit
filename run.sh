@@ -16,7 +16,7 @@ PORT="${AVAKIT_PORT:-8765}"
 if [ ! -x "$PY" ]; then
   echo "venv not found at $VENV; creating it (system-site-packages) ..." >&2
   python3 -m venv --system-site-packages "$VENV"
-  "$VENV/bin/python" -m pip install -r "$SERVER_DIR/requirements.txt" pypdfium2==5.16.0
+  "$VENV/bin/python" -m pip install -r "$SERVER_DIR/requirements.txt"
 fi
 
 if [ -z "${AVAKIT_TOKEN:-}" ]; then

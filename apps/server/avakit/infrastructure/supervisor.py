@@ -31,6 +31,7 @@ from ..domain.protocol import (
     CANCEL_TIMEOUT_S,
     HELLO_TIMEOUT_S,
     LOAD_TIMEOUT_S,
+    MAX_PAYLOAD_BYTES,
     PROTOCOL_VERSION,
     SEND_TIMEOUT_S,
     SHUTDOWN_TIMEOUT_S,
@@ -38,6 +39,42 @@ from ..domain.protocol import (
 from .protocol_client import Frame, FrameError, encode_frame, read_frame, text_payload
 
 log = logging.getLogger("avakit.supervisor")
+
+# Audio frames sent to an engine are <= 100 ms (docs/protocol.md §3.1) so a single
+# `audio_in` payload can never approach MAX_PAYLOAD_BYTES.
+AUDIO_IN_FRAME_SECONDS = 0.1
+# `text_in` payloads are split on UTF-8 character boundaries below the 8MB frame limit
+# (docs/protocol.md §3.5); leave room for the header and the JSON envelope.
+MAX_TEXT_PAYLOAD_BYTES = MAX_PAYLOAD_BYTES - 4096
+
+
+def text_payload_chunks(text: str) -> list[bytes]:
+    """Split `text` into `text_in` payloads each <= MAX_TEXT_PAYLOAD_BYTES (docs/protocol.md §3.5)."""
+    whole = text_payload(text)
+    if len(whole) <= MAX_TEXT_PAYLOAD_BYTES:
+        return [whole]
+    budget = MAX_TEXT_PAYLOAD_BYTES - len(text_payload(""))
+    chunks: list[bytes] = []
+    piece: list[str] = []
+    size = 0
+    for ch in text:
+        # JSON-escaped UTF-8 size of this character (worst case for the chunk budget).
+        code = ord(ch)
+        if ch == '"' or ch == "\\":
+            esc = 2
+        elif code < 0x20:
+            esc = 2 if ch in "\b\f\n\r\t" else 6
+        else:
+            esc = len(ch.encode("utf-8"))
+        if piece and size + esc > budget:
+            chunks.append(text_payload("".join(piece)))
+            piece = []
+            size = 0
+        piece.append(ch)
+        size += esc
+    if piece:
+        chunks.append(text_payload("".join(piece)))
+    return chunks
 
 
 @dataclass
@@ -208,9 +245,15 @@ class Supervisor:
             raise EngineCrashedError(ep.descriptor.id, f"write failed: {e}") from e
 
     async def recv(self, ep: EngineProcess, timeout: float | None = None) -> Frame:
+        if timeout is not None and timeout <= 0:
+            raise DomainError(ErrorCode.TIMEOUT, "timed out waiting for engine message")
         try:
             coro = read_frame(ep.reader)
-            frame = await (asyncio.wait_for(coro, timeout=timeout) if timeout else coro)
+            frame = (
+                await asyncio.wait_for(coro, timeout=timeout)
+                if timeout is not None
+                else await coro
+            )
         except asyncio.TimeoutError as e:
             raise DomainError(ErrorCode.TIMEOUT, "timed out waiting for engine message") from e
         except FrameError as e:
@@ -336,6 +379,11 @@ class Supervisor:
                 return ep
             if frame.type == "error":
                 h = frame.header
+                # The engine did not switch to the requested model; forget what the host
+                # believed was loaded so the next job sends `load` again.
+                ep.model_id = None
+                ep.model_dir = None
+                ep.load_params = {}
                 raise DomainError(
                     h.get("code", "model_load_failed"),
                     h.get("message", "model load failed"),
@@ -515,26 +563,30 @@ class Supervisor:
                             return
                 elif t == "audio":
                     samples = item.get("samples") or []
-                    payload = _struct.pack(f"<{len(samples)}f", *samples)
-                    await self.send(
-                        ep,
-                        {
-                            "type": "audio_in",
-                            "job_id": job_id,
-                            "rate": item.get("rate", 16000),
-                            "channels": item.get("channels", 1),
-                            "format": "f32le",
-                        },
-                        payload,
-                    )
+                    rate = int(item.get("rate", 16000))
+                    header = {
+                        "type": "audio_in",
+                        "job_id": job_id,
+                        "rate": rate,
+                        "channels": int(item.get("channels", 1)),
+                        "format": "f32le",
+                    }
+                    # docs/protocol.md §3.1: send audio in <= 100 ms frames so a frame can
+                    # never approach MAX_PAYLOAD_BYTES (a single whole-file frame > 8MB used to
+                    # make encode_frame raise and left the job hanging forever).
+                    chunk_samples = max(1, int(rate * AUDIO_IN_FRAME_SECONDS))
+                    for start in range(0, len(samples), chunk_samples):
+                        part = samples[start : start + chunk_samples]
+                        payload = _struct.pack(f"<{len(part)}f", *part)
+                        await self.send(ep, header, payload)
                 elif t == "text":
-                    await self.send(
-                        ep,
-                        {"type": "text_in", "job_id": job_id, "lang": item.get("lang")}
-                        if item.get("lang")
-                        else {"type": "text_in", "job_id": job_id},
-                        text_payload(item.get("text", "")),
-                    )
+                    header = {"type": "text_in", "job_id": job_id}
+                    if item.get("lang"):
+                        header["lang"] = item["lang"]
+                    # docs/protocol.md §3.5: texts larger than the frame limit are split on
+                    # UTF-8 character boundaries; the engine concatenates them in order.
+                    for payload in text_payload_chunks(str(item.get("text", ""))):
+                        await self.send(ep, header, payload)
                 elif t == "file":
                     await self.send(
                         ep,
@@ -550,15 +602,37 @@ class Supervisor:
             await self.send(ep, {"type": "end", "job_id": job_id})
 
         input_task = asyncio.create_task(send_inputs())
+        # Transport the input task's completion (and failure) to the read loop: an exception
+        # that is never awaited would leave the job hanging forever while the engine is still
+        # waiting for `end`, and a clean completion (e.g. after `audio_overflow`) must be able
+        # to wake the loop too.
+        input_done: asyncio.Future[BaseException | None] = asyncio.get_running_loop().create_future()
+
+        def _on_input_done(task: asyncio.Task) -> None:
+            if input_done.done():
+                return
+            if task.cancelled():
+                input_done.set_result(None)
+                return
+            input_done.set_result(task.exception())
+
+        input_task.add_done_callback(_on_input_done)
+        recv_task: asyncio.Task[Frame] | None = None
         try:
             while terminal is None:
-                timeout: float | None = None
-                if cancel_deadline is not None:
-                    timeout = max(0.0, cancel_deadline - time.monotonic())
-                    if timeout == 0.0:
-                        raise DomainError(
-                            ErrorCode.TIMEOUT, f"engine did not confirm cancel of `{job_id}` in time"
-                        )
+                input_exc = input_done.result() if input_done.done() else None
+                if input_exc is not None:
+                    # The inputs could not be delivered (frame too large, broken pipe, ...):
+                    # close the job instead of waiting on an engine that will never finish.
+                    # The engine is mid-job with missing inputs and cannot be reused as-is.
+                    await self._close(ep)
+                    if isinstance(input_exc, DomainError):
+                        raise input_exc
+                    raise DomainError(
+                        ErrorCode.PROTOCOL_ERROR, f"could not send inputs: {input_exc}"
+                    )
+                # Arm the cancel deadline BEFORE computing the wait timeout, so the 5 s cancel
+                # deadline also bounds the very first wait after `cancel` is sent.
                 if overflow.is_set() and not cancel_sent:
                     cancel_sent = True
                     cancel_deadline = time.monotonic() + self.cancel_timeout
@@ -570,10 +644,10 @@ class Supervisor:
                     cancel_sent = True
                     cancel_deadline = time.monotonic() + self.cancel_timeout
                     await self.send(ep, {"type": "cancel", "job_id": job_id})
-                try:
-                    frame = await self.recv(ep, timeout=timeout)
-                except DomainError as e:
-                    if e.code == ErrorCode.TIMEOUT and cancel_deadline is not None:
+                timeout: float | None = None
+                if cancel_deadline is not None:
+                    timeout = max(0.0, cancel_deadline - time.monotonic())
+                    if timeout <= 0.0:
                         if overflow.is_set():
                             terminal = {
                                 "status": "error",
@@ -583,9 +657,74 @@ class Supervisor:
                             }
                             break
                         raise DomainError(
-                            ErrorCode.TIMEOUT, f"engine did not confirm cancel of `{job_id}` in time"
-                        ) from e
-                    raise
+                            ErrorCode.TIMEOUT,
+                            f"engine did not confirm cancel of `{job_id}` in time",
+                        )
+                # One persistent read per engine response: a pending read is never cancelled
+                # (cancelling mid-frame would desync the stream), it is only timed out.
+                if recv_task is None:
+                    recv_task = asyncio.create_task(self.recv(ep, timeout=None))
+                waiters: set[asyncio.Future[Any]] = {recv_task}
+                if not input_done.done():
+                    waiters.add(input_done)
+                cancel_wait: asyncio.Task[bool] | None = None
+                if cancel_event is not None and not cancel_sent:
+                    # Waking on cancel matters when the engine is silent: otherwise the loop
+                    # would only notice the cancel after the engine sends its next frame.
+                    cancel_wait = asyncio.create_task(cancel_event.wait())
+                    waiters.add(cancel_wait)
+                try:
+                    done, _pending = await asyncio.wait(
+                        waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+                    )
+                finally:
+                    if cancel_wait is not None and not cancel_wait.done():
+                        cancel_wait.cancel()
+                        try:
+                            await cancel_wait
+                        except (asyncio.CancelledError, Exception):
+                            pass
+                if not done:
+                    # Timed out waiting for the engine while a cancel deadline was armed.
+                    if overflow.is_set():
+                        terminal = {
+                            "status": "error",
+                            "error_code": ErrorCode.AUDIO_OVERFLOW.value,
+                            "error_message": "audio input could not be delivered in time (engine is slower than real time)",
+                            "fatal": False,
+                        }
+                        break
+                    raise DomainError(
+                        ErrorCode.TIMEOUT,
+                        f"engine did not confirm cancel of `{job_id}` in time",
+                    )
+                if (
+                    input_done.done()
+                    and input_done.result() is not None
+                    and not recv_task.done()
+                ):
+                    # Input delivery failed while we were waiting for the engine: stop
+                    # waiting, drop the engine and surface the real error.
+                    await self._close(ep)
+                    recv_task.cancel()
+                    try:
+                        await recv_task
+                    except (asyncio.CancelledError, Exception):
+                        pass
+                    recv_task = None
+                    exc = input_done.result()
+                    if isinstance(exc, DomainError):
+                        raise exc
+                    raise DomainError(
+                        ErrorCode.PROTOCOL_ERROR, f"could not send inputs: {exc}"
+                    )
+                if not recv_task.done():
+                    # Woken by a cancel request or by the input task finishing (e.g. overflow):
+                    # loop to send cancel / arm the deadline / re-check the state.
+                    continue
+                frame_task = recv_task
+                recv_task = None
+                frame = frame_task.result()
                 if on_message is not None:
                     res = on_message(frame)
                     if asyncio.iscoroutine(res):
@@ -689,6 +828,13 @@ class Supervisor:
                     }
         finally:
             ep.last_used = time.monotonic()
+            if recv_task is not None:
+                if not recv_task.done():
+                    recv_task.cancel()
+                try:
+                    await recv_task
+                except (asyncio.CancelledError, Exception):
+                    pass
             for item in inputs:
                 if item.get("type") == "live":
                     try:
@@ -697,10 +843,10 @@ class Supervisor:
                         pass
             if not input_task.done():
                 input_task.cancel()
-                try:
-                    await input_task
-                except (asyncio.CancelledError, Exception):
-                    pass
+            try:
+                await input_task
+            except (asyncio.CancelledError, Exception):
+                pass
 
         out: dict[str, Any] = {
             "status": terminal.get("status"),
@@ -766,7 +912,17 @@ class Supervisor:
 def _engine_env() -> dict[str, str]:
     """Minimal, sanitized environment passed to engine processes."""
     env: dict[str, str] = {}
-    for key in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "XDG_DATA_HOME", "RAYON_NUM_THREADS"):
+    for key in (
+        "PATH",
+        "HOME",
+        "LANG",
+        "LC_ALL",
+        "TMPDIR",
+        "XDG_DATA_HOME",
+        "RAYON_NUM_THREADS",
+        # Documented escape hatch for CPUs without AVX2 (crates/engine-sdk/src/cpu.rs).
+        "AVAKIT_ALLOW_NO_AVX2",
+    ):
         if key in os.environ:
             env[key] = os.environ[key]
     return env

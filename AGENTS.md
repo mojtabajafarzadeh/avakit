@@ -33,5 +33,5 @@ cargo fmt --check
 cargo clippy --workspace -- -D warnings
 cargo test --workspace
 python3 -m pytest
-npm run lint && npm run build
+cd apps/web && npm run lint && npm run build
 ```

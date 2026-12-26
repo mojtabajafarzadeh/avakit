@@ -370,6 +370,9 @@ fn run_inference<E: Engine>(
                         );
                     }
                     Err(err) => {
+                        // A failed `load` leaves the engine without the model the host may
+                        // think is loaded: require a new `load` before the next `start`.
+                        state = State::Starting;
                         emit_callback_error(&shared.out, None, err);
                     }
                 }

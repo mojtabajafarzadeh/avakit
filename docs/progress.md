@@ -687,3 +687,28 @@ exit=1
 - تست روی CPU واقعی بدون AVX2 انجام نشد (qemu نصب نیست).
 - مرورگر واقعی ویندوز روی `localhost` (WSL2 port forwarding) در این محیط انجام نشد؛ UI در Firefox محلی روی `localhost:8799` تست شد.
 - فایل‌های `docs.zip` (حذف‌شده در git status، مال کاربر)، `AVAKIT_REPAIR_MISSION.md` و `multi_text.zip` توسط تأمین‌کننده تغییر نکرده‌اند.
+
+---
+
+## مرحله بازبینی و رفع اشکالات (بدون اجرای دستورها در این محیط)
+
+مرجع کامل: `docs/review.md` (بخش ۹ فهرست تک‌تک اصلاحات). خلاصه:
+
+- **P0 (هنگ‌ها) در `infrastructure/supervisor.py`:** تکه‌بندی `audio_in` به فریم‌های ≤۱۰۰ms و تقسیم `text_in` بزرگ‌تر از ۸MB روی مرز کاراکتر؛ رساندن خطای تسک ارسال ورودی به حلقه خواندن (بستن هسته و پایانی‌کردن job به‌جای هنگ)؛ محاسبه مهلت cancel بعد از ارسال `cancel` و اعمال آن روی `asyncio.wait`؛ بیدارشدن با `cancel_event` حتی وقتی هسته ساکت است؛ پشتیبانی `timeout<=0` در `recv`.
+- **P1:** افزودن `pypdfium2==5.16.0` و `Pillow` به `requirements.txt` (+ خطای خوانا در نبود Pillow)؛ کش تأیید فایل مدل (`size, mtime_ns, sha256`) و invalidate صریح؛ نرخ میکروفون از manifest هسته در `/ws/mic` (حذف تنظیم بی‌اثر `mic_sample_rate`)؛ اصلاح CI (حذف `${{ env.HOME }}`، نصب Rust و build هسته echo در job پایتون، تست‌های خودکفای صوت/PDF)؛ چک cancel قبل از acquire/load؛ اتمیک‌کردن `load` در dpdfnet + برگرداندن state در runtime و پاک‌کردن model_id در host پس از خطای load؛ رفع گیرکردن UI میکروفون در فاز `connecting`؛ اعمال `mic_language`.
+- **P2/P3:** اولویت هسته دارای مدل نصب‌شده در pipeline؛ حذف گزینه `reader.int8.onnx` از manifest باینا؛ حذف fallback مدل اشتباه در tinyasr/dpdfnet؛ پیام `Cancel` جدا در tinyasr؛ پاس‌دادن `AVAKIT_ALLOW_NO_AVX2`؛ ذخیره artifact در thread و `array('f')` برای `audio_out`؛ حذف تنظیمات بی‌اثر `preview_audio_rate`/`log_level`؛ سقف ۲۰۰ job و ۵۰ pipeline run در حافظه؛ پاک‌سازی uploadهای قدیمی و نگه‌داشتن نام اصلی؛ state `partial` برای مدل ناقص؛ Origin بدون ۵۰۰ برای پورت نامعتبر و مجاز برای loopback؛ بافر رویدادهای زودرس job؛ فیلتر LibraryPicker؛ حذف progress fraction>1؛ خواندن tail لاگ؛ سقف mic بر اساس نرخ؛ `dir="auto"` در OCR؛ نرخ واقعی Waveform؛ حذف کد تکراری WAV.
+- **تست‌های جدید:** `test_audio_longer_than_8mb_payload_is_chunked`، `test_text_payload_chunks_split_large_text_on_char_boundaries`، `test_cancel_timeout_when_engine_ignores_cancel` (test_supervisor.py)، `test_mic_negotiates_engine_rate` (test_ws_mic.py).
+- **اجرانشده:** این محیط شل/ترمینال ندارد؛ `cargo fmt --check`، `cargo clippy --workspace -- -D warnings`، `cargo test --workspace`، `python3 -m pytest` و `npm run lint && npm run build` اجرا نشده‌اند و باید روی سیستم Linux/WSL اجرا و خروجی واقعی اینجا ثبت شود. `apps/web/package-lock.json` هم هنوز با `npm install` تولید نشده است.
+
+---
+
+## دور دوم: باقی‌مانده‌های بازبینی
+
+مرجع: `docs/review.md` بخش ۱۰. خلاصه:
+
+- **M6 تکمیلی:** `decode_audio_to_f32` مستقیم `array('f')` برمی‌گرداند (بدون کپی/لیست float)، نوشتن upload در `asyncio.to_thread`، `model_status`/`import_file`/`import_zip` در endpointهای مدل و `download_model` در thread، و `_download_one` از کش تأیید استفاده می‌کند.
+- **L12:** حذف `ffprobe_duration` و پارامتر `tmp_dir` از `prepare_single_inputs` (ffprobe دیگر لازم نیست).
+- **L5 (fa-text):** افزودن `time_to_words` (`12:30` → «دوازده و سی دقیقه») و اصلاح `units_to_words` برای دست‌نزدن به فاصله‌های نامربوط؛ تست‌های جدید در `crates/fa-text`.
+- **M14 تکمیلی:** اسکریپت `install-engines.sh` (build و نصب هسته‌ها در data dir host)، ارجاع در README، اصلاح دستور `npm` در AGENTS.md. (اجرای `chmod +x install-engines.sh` پس از checkout لازم است چون این محیط امکان تعیین mode فایل جدید را ندارد؛ `bash install-engines.sh` هم کار می‌کند.)
+- **مستندات:** بازنویسی `docs/protocol.md §۵.۱` مطابق پیاده‌سازی asyncio و اصلاح جدول §۷.
+- **اجرانشده:** همچنان بدون شل؛ دستورهای تأیید اجرا نشده‌اند. `package-lock.json`، تأیید شنیداری TTS/میکروفون واقعی و تست هسته‌های واقعی در CI باقی مانده‌اند.

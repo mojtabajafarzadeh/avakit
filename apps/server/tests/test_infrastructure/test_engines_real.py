@@ -53,12 +53,18 @@ def src_manifest_exec(manifest_path: Path) -> str:
     return json.loads(manifest_path.read_text(encoding="utf-8"))["exec"]
 
 
+def _source_wav() -> Path:
+    if not TEST_WAV.is_file():
+        pytest.skip("test WAV not present (set AVAKIT_TEST_WAV)")
+    return TEST_WAV
+
+
 def _short_audio_raw(tmp_path: Path, seconds: float = 5.0) -> list[float]:
     """Decode the first `seconds` of the test WAV to 16 kHz mono f32 with ffmpeg."""
     out = tmp_path / "clip.raw"
     subprocess.run(
         [
-            "ffmpeg", "-y", "-v", "error", "-i", str(TEST_WAV), "-t", str(seconds),
+            "ffmpeg", "-y", "-v", "error", "-i", str(_source_wav()), "-t", str(seconds),
             "-ac", "1", "-ar", "16000", "-f", "f32le", str(out),
         ],
         check=True,
@@ -72,7 +78,7 @@ def _short_audio_raw_at(tmp_path: Path, rate: int, seconds: float = 5.0) -> list
     out = tmp_path / f"clip-{rate}.raw"
     subprocess.run(
         [
-            "ffmpeg", "-y", "-v", "error", "-i", str(TEST_WAV), "-t", str(seconds),
+            "ffmpeg", "-y", "-v", "error", "-i", str(_source_wav()), "-t", str(seconds),
             "-ac", "1", "-ar", str(rate), "-f", "f32le", str(out),
         ],
         check=True,

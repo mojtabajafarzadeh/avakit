@@ -41,15 +41,15 @@ jobs:
       - name: cargo fmt
         run: cargo fmt --check
       - name: cargo clippy
-        run: cargo clippy --workspace -- -D warnings
-        env:
-          SHERPA_ONNX_ARCHIVE_DIR: ${{ env.HOME }}/avakit-data/build/sherpa-onnx
-          ORT_LIB_PATH: ${{ env.HOME }}/avakit-data/build/ort/lib
+        run: |
+          export SHERPA_ONNX_ARCHIVE_DIR="$HOME/avakit-data/build/sherpa-onnx"
+          export ORT_LIB_PATH="$HOME/avakit-data/build/ort/lib"
+          cargo clippy --workspace -- -D warnings
       - name: cargo test
-        run: cargo test --workspace
-        env:
-          SHERPA_ONNX_ARCHIVE_DIR: ${{ env.HOME }}/avakit-data/build/sherpa-onnx
-          ORT_LIB_PATH: ${{ env.HOME }}/avakit-data/build/ort/lib
+        run: |
+          export SHERPA_ONNX_ARCHIVE_DIR="$HOME/avakit-data/build/sherpa-onnx"
+          export ORT_LIB_PATH="$HOME/avakit-data/build/ort/lib"
+          cargo test --workspace
 
   python:
     name: Python host (pytest)
@@ -59,33 +59,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # The echo engine used by the API tests is built from source by the test fixtures.
+      - uses: dtolnay/rust-toolchain@stable
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Install Python deps
         run: pip install -r apps/server/requirements.txt
-      - name: Fetch native archives for engine builds used by integration tests
-        run: |
-          mkdir -p "$HOME/avakit-data/build/sherpa-onnx" "$HOME/avakit-data/build/ort/lib"
-          cd "$HOME/avakit-data/build/sherpa-onnx"
-          curl -fsSL -o sherpa-onnx-v2.0.4-linux-x64-static-lib.tar.bz2 \
-            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-linux-x64-static-lib.tar.bz2
-          echo "26b2dcc7d07885bf3d0662c656bd6f8bdd24f83dad024fead68b1571aba052ed  sherpa-onnx-v2.0.4-linux-x64-static-lib.tar.bz2" | sha256sum -c -
-          cd "$HOME/avakit-data/build/ort"
-          curl -fsSL -o x86_64-unknown-linux-gnu.tar.lzma2 \
-            "https://cdn.pyke.io/0/pyke:ort-rs/ms@1.31.0/x86_64-unknown-linux-gnu.tar.lzma2"
-          echo "02aac0d3b4927026292088986d7a377c657c88761b1c068be217a67b35447678  x86_64-unknown-linux-gnu.tar.lzma2" | sha256sum -c -
-          python3 - <<'PY'
-          import lzma, tarfile, io
-          data = open("x86_64-unknown-linux-gnu.tar.lzma2", "rb").read()
-          dec = lzma.LZMADecompressor(format=lzma.FORMAT_RAW, filters=[{"id": lzma.FILTER_LZMA2, "dict_size": 1 << 26}])
-          with tarfile.open(fileobj=io.BytesIO(dec.decompress(data))) as tf:
-              tf.extractall("lib")
-          PY
+      - name: Build echo engine (fetches crates)
+        run: cargo build -p engine-echo
       - name: pytest
         run: python3 -m pytest -q
-        env:
-          SHERPA_ONNX_ARCHIVE_DIR: ${{ env.HOME }}/avakit-data/build/sherpa-onnx
-          ORT_LIB_PATH: ${{ env.HOME }}/avakit-data/build/ort/lib
 
   web:
     name: Web UI (lint, build)

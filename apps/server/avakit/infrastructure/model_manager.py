@@ -299,6 +299,29 @@ class ModelManager:
         self.models_dir = Path(models_dir)
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._active: set[tuple[str, str]] = set()
+        # Verification cache keyed by file path: (size, mtime_ns, sha256, uncompressed_sha256)
+        # -> (ok, digest, problem). Hashing a 150MB model on every /api/models poll or job start
+        # made status checks very expensive; a file is re-hashed only when it changes.
+        self._verify_cache: dict[
+            str, tuple[tuple[int, int, str | None, str | None], bool, str | None, str | None]
+        ] = {}
+
+    def _verify_cached(self, path: Path, spec: ModelFile) -> tuple[bool, str | None, str | None]:
+        try:
+            st = path.stat()
+        except OSError:
+            self._verify_cache.pop(str(path), None)
+            return False, None, "file missing"
+        key = (st.st_size, st.st_mtime_ns, spec.sha256, spec.uncompressed_sha256)
+        cached = self._verify_cache.get(str(path))
+        if cached is not None and cached[0] == key:
+            return cached[1], cached[2], cached[3]
+        ok, digest, problem = verify_stored(path, spec)
+        self._verify_cache[str(path)] = (key, ok, digest, problem)
+        return ok, digest, problem
+
+    def _invalidate(self, path: Path) -> None:
+        self._verify_cache.pop(str(path), None)
 
     # ---- layout ----
     def model_dir(self, engine_id: str, model_id: str) -> Path:
@@ -342,7 +365,7 @@ class ModelManager:
                 problem=None,
             )
         actual = target.stat().st_size
-        ok, digest, problem = verify_stored(target, spec)
+        ok, digest, problem = self._verify_cached(target, spec)
         return FileStatus(
             name=spec.name,
             present=True,
@@ -489,6 +512,7 @@ class ModelManager:
             tmp.unlink(missing_ok=True)
             raise DomainError(ErrorCode.INVALID_MODEL, e.message) from e
         self._part_path(target).unlink(missing_ok=True)
+        self._invalidate(target)
         log.info("imported model file %s/%s/%s from %s (sha256=%s)", descriptor.id, model_id, file_name, src, digest)
         return self._file_status(descriptor.id, model_id, fspec)
 
@@ -595,6 +619,7 @@ class ModelManager:
                     tmp.unlink(missing_ok=True)
                     raise DomainError(ErrorCode.INVALID_MODEL, e.message) from e
                 self._part_path(target).unlink(missing_ok=True)
+                self._invalidate(target)
                 imported.append(f"{fspec.name} (sha256={digest})")
                 log.info(
                     "imported model file %s/%s/%s from model pack %s", descriptor.id, spec.id, fspec.name, src
@@ -602,10 +627,13 @@ class ModelManager:
         status = self.model_status(descriptor, spec)
         if status.complete:
             self._set_state(descriptor.id, spec.id, "installed", status.total_bytes, status.total_bytes)
-        else:
+        elif status.problem:
             self._set_state(
-                descriptor.id, spec.id, "error", status.total_bytes, None, error=status.problem or "verification failed"
+                descriptor.id, spec.id, "error", status.total_bytes, None, error=status.problem
             )
+        else:
+            # Some manifest files are still missing; nothing is wrong with the ones installed.
+            self._set_state(descriptor.id, spec.id, "partial", status.total_bytes, None)
         return status
 
     # ---- download with resume ----
@@ -663,17 +691,22 @@ class ModelManager:
                 finally:
                     if own_client:
                         await client.aclose()
-                status = self.model_status(descriptor, spec)
+                status = await asyncio.to_thread(self.model_status, descriptor, spec)
                 if status.complete:
                     self._set_state(descriptor.id, spec.id, "installed", total, total)
-                else:
+                elif status.problem:
                     self._set_state(
                         descriptor.id,
                         spec.id,
                         "error",
                         total,
                         downloaded_so_far,
-                        error=status.problem or "verification failed",
+                        error=status.problem,
+                    )
+                else:
+                    # e.g. a single file was requested and other manifest files are missing.
+                    self._set_state(
+                        descriptor.id, spec.id, "partial", total, downloaded_so_far
                     )
                 return status
         finally:
@@ -690,7 +723,7 @@ class ModelManager:
         target.parent.mkdir(parents=True, exist_ok=True)
         # Already present and valid -> nothing to download.
         if target.is_file():
-            ok, _, _ = verify_stored(target, fspec)
+            ok, _, _ = self._verify_cached(target, fspec)
             if ok:
                 self._part_path(target).unlink(missing_ok=True)
                 return
@@ -758,6 +791,7 @@ class ModelManager:
             if expected is not None and part_size >= expected:
                 part.unlink(missing_ok=True)
             raise
+        self._invalidate(target)
         log.info(
             "downloaded model file %s/%s/%s (%d bytes, sha256=%s)",
             engine_id, model_id, fspec.name, target.stat().st_size if target.is_file() else 0, digest,

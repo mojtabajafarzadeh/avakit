@@ -87,8 +87,11 @@ def _ensure_noisy_inputs() -> None:
     noise = INPUTS_DIR / "noise-10s.wav"
     noisy = INPUTS_DIR / "noisy-10s.wav"
     if not clean.is_file():
+        src = Path(os.environ.get("AVAKIT_TEST_WAV", "/home/amiram/avakit-test/stt-fa.wav"))
+        if not src.is_file():
+            pytest.skip("source WAV for clean-10s.wav not present (set AVAKIT_TEST_WAV)")
         subprocess.run(
-            ["ffmpeg", "-y", "-v", "error", "-i", "/home/amiram/avakit-test/stt-fa.wav",
+            ["ffmpeg", "-y", "-v", "error", "-i", str(src),
              "-t", "10", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(clean)],
             check=True,
         )

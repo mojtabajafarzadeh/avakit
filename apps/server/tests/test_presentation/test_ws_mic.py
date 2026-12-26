@@ -108,6 +108,18 @@ def test_mic_unknown_engine(client):
         assert ev["code"] == "engine_not_found"
 
 
+def test_mic_negotiates_engine_rate(client):
+    """The host answers with the engine's manifest rate, not a client-chosen one."""
+    with client.websocket_connect(f"/ws/mic?token={TOKEN}") as ws:
+        ws.send_text(json.dumps({
+            "type": "start", "engine_id": "echo", "model_id": "echo", "model_dir": "/tmp",
+            "params": {}, "rate": 48000,
+        }))
+        started = ws.receive_json()
+        assert started["event"] == "mic://started", started
+        assert started["rate"] == 16000  # echo's manifest declares 16000 Hz audio
+
+
 def test_mic_odd_pcm_length_rejected(client):
     with client.websocket_connect(f"/ws/mic?token={TOKEN}") as ws:
         ws.send_text(json.dumps({

@@ -11,9 +11,9 @@ ECHO_DIR = REPO_ROOT / "engines" / "echo"
 
 @pytest.fixture(scope="session")
 def echo_binary() -> Path:
-    """Build engines/echo (offline) once and return the binary path."""
+    """Build engines/echo once and return the binary path (uses the cargo cache when present)."""
     subprocess.run(
-        ["cargo", "build", "--offline", "-p", "engine-echo"],
+        ["cargo", "build", "-p", "engine-echo"],
         cwd=str(REPO_ROOT),
         check=True,
         capture_output=True,

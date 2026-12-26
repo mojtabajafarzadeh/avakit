@@ -27,12 +27,13 @@ pub fn normalize_digits(text: &str) -> String {
 }
 
 /// Full normalization pipeline used before TTS.
-/// Order matters: percent, dates and currency are recognized while digits are still digits;
-/// remaining numbers are converted to words at the end.
+/// Order matters: percent, dates, clock times and currency are recognized while digits are
+/// still digits; remaining numbers are converted to words at the end.
 pub fn normalize_for_tts(text: &str) -> String {
     let s = normalize_digits(text);
     let s = percent_to_words(&s);
     let s = jalali_date_to_words(&s);
+    let s = time_to_words(&s);
     let s = currency_to_words(&s);
     let s = digits_to_words(&s);
     let s = units_to_words(&s);
@@ -68,6 +69,63 @@ pub fn percent_to_words(text: &str) -> String {
     out
 }
 
+/// Clock times `H:MM` / `HH:MM` -> spoken Persian ("دوازده و سی دقیقه").
+///
+/// Only 24-hour times with exactly two minute digits are recognized, and only when nothing
+/// digit-like or another `:` follows, so ratios ("3:1") and `HH:MM:SS` fall through to
+/// `digits_to_words` untouched.
+pub fn time_to_words(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_ascii_digit() {
+            let start = i;
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i < chars.len() && chars[i] == ':' {
+                let mut j = i + 1;
+                while j < chars.len() && chars[j].is_ascii_digit() {
+                    j += 1;
+                }
+                let hour: String = chars[start..i].iter().collect();
+                let minute: String = chars[i + 1..j].iter().collect();
+                let trailing_ok =
+                    j >= chars.len() || (chars[j] != ':' && !chars[j].is_ascii_digit());
+                let h: u32 = hour.parse().unwrap_or(u32::MAX);
+                let m: u32 = minute.parse().unwrap_or(u32::MAX);
+                if hour.len() <= 2 && minute.len() == 2 && h <= 23 && m <= 59 && trailing_ok {
+                    if h == 0 {
+                        if m == 0 {
+                            out.push_str(&number_to_words("0"));
+                        } else {
+                            out.push_str(&number_to_words(&minute));
+                            out.push_str(" دقیقه");
+                        }
+                    } else {
+                        out.push_str(&number_to_words(&hour));
+                        if m > 0 {
+                            out.push_str(" و ");
+                            out.push_str(&number_to_words(&minute));
+                            out.push_str(" دقیقه");
+                        }
+                    }
+                    i = j;
+                    continue;
+                }
+            }
+            for &c in &chars[start..i] {
+                out.push(c);
+            }
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
 /// Currency markers: "$N" -> "N دلار"; تومان/ریال are already words and stay as they are.
 pub fn currency_to_words(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -95,8 +153,9 @@ pub fn currency_to_words(text: &str) -> String {
     out
 }
 
-/// Common unit abbreviations (°C, °F, km/h) expanded to Persian words. A space is inserted
-/// before the unit when it directly follows a digit or word.
+/// Common unit abbreviations (°C, °F, km/h) expanded to Persian words. A separating space is
+/// inserted only where the unit touches a digit/word, so unrelated spacing in the rest of the
+/// text is left untouched.
 pub fn units_to_words(text: &str) -> String {
     let replacements = [
         ("°C", "درجه سانتی‌گراد"),
@@ -105,13 +164,37 @@ pub fn units_to_words(text: &str) -> String {
     ];
     let mut s = text.to_string();
     for (from, to) in replacements {
-        s = s.replace(from, &format!(" {to} "));
+        s = replace_unit(&s, from, to);
     }
-    // collapse spaces introduced around the unit without touching other spacing
-    while s.contains("  ") {
-        s = s.replace("  ", " ");
+    s
+}
+
+fn replace_unit(text: &str, from: &str, to: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find(from) {
+        out.push_str(&rest[..pos]);
+        if let Some(c) = out.chars().last() && !c.is_whitespace() {
+            out.push(' ');
+        }
+        out.push_str(to);
+        if let Some(c) = rest[pos + from.len()..].chars().next()
+            && !c.is_whitespace()
+            && !is_closing_punct(c)
+        {
+            out.push(' ');
+        }
+        rest = &rest[pos + from.len()..];
     }
-    s.trim().to_string()
+    out.push_str(rest);
+    out
+}
+
+fn is_closing_punct(c: char) -> bool {
+    matches!(
+        c,
+        '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '،' | '؛' | '؟' | '»' | '…'
+    )
 }
 
 /// Normalize whitespace to single spaces.
@@ -172,6 +255,27 @@ mod tests {
             units_to_words("دمای 25°C امروز"),
             "دمای 25 درجه سانتی‌گراد امروز"
         );
+    }
+
+    #[test]
+    fn units_do_not_touch_unrelated_spacing() {
+        assert_eq!(units_to_words("25°C."), "25 درجه سانتی‌گراد.");
+        assert_eq!(units_to_words("°C"), "درجه سانتی‌گراد");
+        assert_eq!(
+            units_to_words("دمای 25°C امروز"),
+            "دمای 25 درجه سانتی‌گراد امروز"
+        );
+        assert_eq!(normalize_for_tts("الف  ب"), "الف  ب");
+    }
+
+    #[test]
+    fn clock_times_become_words() {
+        assert_eq!(normalize_for_tts("ساعت 12:30"), "ساعت دوازده و سی دقیقه");
+        assert_eq!(normalize_for_tts("ساعت ۸:۰۰"), "ساعت هشت");
+        assert_eq!(normalize_for_tts("08:05"), "هشت و پنج دقیقه");
+        assert_eq!(normalize_for_tts("00:30"), "سی دقیقه");
+        assert_eq!(normalize_for_tts("نسبت 3:1"), "نسبت سه:یک");
+        assert_eq!(time_to_words("12:30:45"), "12:30:45");
     }
 
     #[test]

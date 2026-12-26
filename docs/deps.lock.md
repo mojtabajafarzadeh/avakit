@@ -128,16 +128,25 @@ URL پایه: `https://huggingface.co/Reza2kn/Bina-0.4-Microscopy-Rust/resolve/1
 | `log` | 0.4.35 | MIT OR Apache-2.0 | https://github.com/rust-lang/log |
 | `env_logger` | 0.11.12 | MIT OR Apache-2.0 | https://github.com/rust-lang/log |
 
-## ۴. frontend (از VoxaLocal `package.json`)
+## ۴. frontend (`apps/web/package.json`)
+
+نسخه‌ها از `apps/web/package.json` فعلی (React + TypeScript + Tailwind، Vite). `package-lock.json` هنوز در مخزن نیست (اولین `npm install` آن را می‌سازد)؛ تا آن زمان نصب npm قابل تکرار تضمین‌شده نیست.
 
 | بسته | نسخه | لایسنس |
 |---|---|---|
-| `react` / `react-dom` | ^18.3.1 | MIT |
+| `react` / `react-dom` | ^19.3.1 | MIT |
+| `tailwindcss` / `@tailwindcss/vite` | ^4.3.3 | MIT |
+| `vite` | ^8.3.8 | MIT |
+| `@vitejs/plugin-react` | ^6.3.0 | MIT |
+| `typescript` | ~5.9.3 | Apache-2.0 |
+| `@types/react` / `@types/react-dom` | ^19.3.0 | MIT |
+| `eslint` / `@eslint/js` | ^9.39.4 | MIT |
+| `typescript-eslint` | ^8.76.0 | MIT |
+| `eslint-plugin-react-hooks` | ^7.1.1 | MIT |
+| `globals` | ^14.0.0 | MIT |
+| Vazirmatn (فونت‌ها در `apps/web/src/assets/fonts`) | — | OFL-1.1 (`OFL.txt`) |
 | ~~`@tauri-apps/api`~~ | حذف شد (ارتباط با FastAPI REST/WebSocket) | — |
-| `lucide-react` | ^0.468.0 | ISC |
-| `tailwindcss` | ^3.4.16 | MIT |
-| `typescript` | ^5.6.3 | Apache-2.0 |
-| `vite` | ^6.0.1 | MIT |
+| ~~`lucide-react`~~ | حذف شد (استفاده نمی‌شود) | — |
 
 ## ۵. محیط اجرا و build (تأییدشده 2026-12-25 روی Ubuntu 24.04.4 LTS / WSL2)
 

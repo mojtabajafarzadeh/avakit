@@ -23,6 +23,8 @@ function statusBadge(m: ModelStatus): { label: string; cls: string } {
     return { label: 'در حال دانلود', cls: 'bg-sky-100 text-sky-800' };
   if (m.state.state === 'error')
     return { label: 'خطا', cls: 'bg-red-100 text-red-700' };
+  if (m.state.state === 'partial')
+    return { label: 'ناقص (همه فایل‌ها نصب نشده)', cls: 'bg-amber-100 text-amber-800' };
   if (m.installed) return { label: 'فایل‌ها هست ولی تأیید نشد', cls: 'bg-amber-100 text-amber-800' };
   const partial = m.files.reduce((s, f) => s + f.partial_bytes, 0);
   if (partial > 0) return { label: 'ناقص (قابل ادامه)', cls: 'bg-amber-100 text-amber-800' };

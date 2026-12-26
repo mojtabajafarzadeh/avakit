@@ -16,9 +16,9 @@ Full docs: `PLAN.md`, `AGENTS.md`, `docs/`.
 ## Requirements
 - Linux/WSL Ubuntu 24.04 x86_64
 - Rust 1.92+ (tested with 1.99.1)
-- Python 3.12 (deps in `apps/server/requirements.txt`; `pypdfium2==5.16.0` for PDF rendering)
+- Python 3.12 (deps in `apps/server/requirements.txt`, including `pypdfium2==5.16.0` and `Pillow` for PDF rendering)
 - Node 22+ (tested 24.19.0) for the UI
-- `ffmpeg` and `ffprobe` for audio decode/resample
+- `ffmpeg` for audio decode/resample (the host does not call `ffprobe`)
 
 ## Build (offline, no auto-download)
 
@@ -30,13 +30,35 @@ export ORT_LIB_PATH=$HOME/avakit-data/build/ort/lib                 # contains l
 cargo build --release --workspace
 ```
 
+## Install the engines
+
+The host only runs engines that live in `~/.local/share/avakit/engines/<id>/` (`engine.json` +
+the built executable). After exporting the archive variables above, build and copy them with:
+
+```bash
+./install-engines.sh              # tinyasr pokka dpdfnet bina
+# or: bash install-engines.sh     # if the executable bit was lost (e.g. after copying files)
+# or a subset: ./install-engines.sh tinyasr
+```
+
+The script builds only the requested workspace packages (`engine-<id>`) and installs
+`engine.json` + the binary into `$AVAKIT_DATA_DIR/avakit/engines` (or
+`$XDG_DATA_HOME/avakit/engines`, default `~/.local/share/avakit/engines`), the same data
+directory the host uses.
+
+The optional reference engine `echo` works the same way (`./install-engines.sh echo`); use it
+only for protocol tests (it declares no models and is picked by pipelines only when no
+model-bearing engine of that kind is installed). Engines are discovered at startup and with the
+«اسکن مجدد» button (`POST /api/engines/scan`) without restarting the host.
+
 ## Run
 ```bash
 ./run.sh
 ```
-This starts the host on `http://127.0.0.1:8765` (override with `AVAKIT_HOST`/`AVAKIT_PORT`) using the project venv
-`apps/server/.venv`, prints a per-session API token, and serves the API and the built UI. Open the URL in a browser on
-Windows (WSL2 forwards localhost). Data lives in `~/.local/share/avakit/` (`engines/`, `models/`, `artifacts/`,
+This creates `apps/server/.venv` on first use (installing `requirements.txt`), starts the host on
+`http://127.0.0.1:8765` (override with `AVAKIT_HOST`/`AVAKIT_PORT`), prints a per-session API
+token, and serves the API and the built UI. Open the URL in a browser on Windows (WSL2 forwards
+localhost). Data lives in `~/.local/share/avakit/` (`engines/`, `models/`, `artifacts/`,
 `uploads/`, `tmp/`, `avakit.db`, `logs/`).
 
 The first page asks for the token printed by `run.sh` (or open `http://localhost:8765/#token=<token>`). The token is

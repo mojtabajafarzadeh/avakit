@@ -1,13 +1,20 @@
 """Integration tests: Python Supervisor talking Engine Protocol v1 to the real engines/echo binary."""
 import asyncio
+import json
 import os
 import shutil
+import time
 
 import pytest
 
+from avakit.domain.engine import EngineDescriptor, EngineManifest
 from avakit.domain.errors import DomainError, ErrorCode, EngineCrashedError, EngineStartFailedError
 from avakit.infrastructure.registry import EngineRegistry
-from avakit.infrastructure.supervisor import Supervisor
+from avakit.infrastructure.supervisor import (
+    MAX_TEXT_PAYLOAD_BYTES,
+    Supervisor,
+    text_payload_chunks,
+)
 
 
 @pytest.fixture()
@@ -236,5 +243,117 @@ def test_shutdown_all_kills_children(tmp_path, echo_descriptor):
         assert ep.proc.returncode == 0
         with pytest.raises(ProcessLookupError):
             os.kill(pid, 0)
+
+    asyncio.run(go())
+
+
+def test_audio_longer_than_8mb_payload_is_chunked(sup, echo_descriptor):
+    """A file longer than ~131 s (one f32 frame > MAX_PAYLOAD_BYTES) must still run to `done`."""
+    n = 2_300_000  # 9.2 MB as a single f32 frame
+    expected_frames = -(-n // 1600)  # 100 ms frames at 16 kHz
+
+    async def go():
+        ep = await sup.load(echo_descriptor, "echo", "/tmp")
+        res = await sup.run_job(
+            ep,
+            "job-big-audio",
+            {},
+            [{"type": "audio", "samples": [0.0] * n, "rate": 16000, "channels": 1}],
+        )
+        assert res["status"] == "done", res
+        assert res["result"]["meta"]["audio_samples"] == n
+        assert res["result"]["meta"]["audio_frames"] == expected_frames
+        await sup.shutdown("echo")
+
+    asyncio.run(go())
+
+
+def test_text_payload_chunks_split_large_text_on_char_boundaries():
+    text = "ا" * 4_500_000  # 9 MB UTF-8: more than one frame
+    chunks = text_payload_chunks(text)
+    assert len(chunks) >= 2
+    assert all(len(c) <= MAX_TEXT_PAYLOAD_BYTES for c in chunks)
+    rebuilt = "".join(json.loads(c.decode("utf-8"))["text"] for c in chunks)
+    assert rebuilt == text
+
+
+_STUCK_ENGINE = """#!/usr/bin/env python3
+import json, struct, sys, time
+
+
+def send(header):
+    h = json.dumps(header).encode()
+    sys.stdout.buffer.write(struct.pack("<II", len(h), 0) + h)
+    sys.stdout.buffer.flush()
+
+
+def read():
+    prefix = sys.stdin.buffer.read(8)
+    if len(prefix) < 8:
+        return None
+    hl, pl = struct.unpack("<II", prefix)
+    header = json.loads(sys.stdin.buffer.read(hl).decode())
+    if pl:
+        sys.stdin.buffer.read(pl)
+    return header
+
+
+send({"type": "hello", "protocol": 1, "id": "stuck", "version": "0.1.0"})
+while True:
+    msg = read()
+    if msg is None:
+        break
+    if msg["type"] == "load":
+        send({"type": "ready"})
+    elif msg["type"] == "start":
+        # Never answers: neither `end` nor `cancel` is processed.
+        time.sleep(60)
+    elif msg["type"] == "shutdown":
+        break
+"""
+
+
+def test_cancel_timeout_when_engine_ignores_cancel(tmp_path):
+    """The 5 s cancel deadline must apply to the first `recv` after `cancel` is sent."""
+    engine_dir = tmp_path / "engines" / "stuck"
+    engine_dir.mkdir(parents=True)
+    manifest = {
+        "protocol": 1,
+        "id": "stuck",
+        "version": "0.1.0",
+        "kind": "stt",
+        "exec": "engine-stuck",
+        "accepts": [{"type": "text"}],
+    }
+    (engine_dir / "engine.json").write_text(json.dumps(manifest), encoding="utf-8")
+    exe = engine_dir / "engine-stuck"
+    exe.write_text(_STUCK_ENGINE, encoding="utf-8")
+    os.chmod(exe, 0o755)
+    desc = EngineDescriptor(manifest=EngineManifest.from_dict(manifest), engine_dir=engine_dir)
+
+    async def go():
+        sup = Supervisor(
+            log_dir=tmp_path / "logs",
+            hello_timeout=5,
+            load_timeout=10,
+            cancel_timeout=0.5,
+            shutdown_timeout=0.5,
+        )
+        ep = await sup.load(desc, "m", "/tmp")
+        cancel = asyncio.Event()
+
+        async def set_cancel_later():
+            await asyncio.sleep(0.1)
+            cancel.set()
+
+        asyncio.create_task(set_cancel_later())
+        started = time.monotonic()
+        with pytest.raises(DomainError) as ei:
+            await sup.run_job(
+                ep, "job-stuck", {}, [{"type": "text", "text": "سلام"}], cancel_event=cancel
+            )
+        assert ei.value.code == ErrorCode.TIMEOUT
+        assert time.monotonic() - started < 5.0
+        await sup.kill("stuck")
 
     asyncio.run(go())

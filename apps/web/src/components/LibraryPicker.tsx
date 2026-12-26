@@ -23,6 +23,10 @@ export default function LibraryPicker({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<ArtifactKind | 'all'>(kinds[0] ?? 'all');
+  // If `kinds` changes (e.g. another pipeline is selected), a filter that is no longer offered
+  // falls back to the first kind this picker supports.
+  const activeFilter: ArtifactKind | 'all' =
+    filter === 'all' || kinds.includes(filter) ? filter : (kinds[0] ?? 'all');
 
   async function load(kind: ArtifactKind | 'all') {
     setLoading(true);
@@ -43,7 +47,7 @@ export default function LibraryPicker({
   function toggle() {
     const next = !open;
     setOpen(next);
-    if (next) void load(filter);
+    if (next) void load(activeFilter);
   }
 
   return (
@@ -92,7 +96,7 @@ export default function LibraryPicker({
           <div className="mb-2 flex flex-wrap items-center gap-2">
             {kinds.length > 1 && (
               <select
-                value={filter}
+                value={activeFilter}
                 onChange={(e) => {
                   const k = e.target.value as ArtifactKind | 'all';
                   setFilter(k);
@@ -110,7 +114,7 @@ export default function LibraryPicker({
             )}
             <button
               type="button"
-              onClick={() => void load(filter)}
+              onClick={() => void load(activeFilter)}
               className="rounded border border-slate-300 px-2 py-1 text-xs hover:border-slate-600"
             >
               تازه‌سازی

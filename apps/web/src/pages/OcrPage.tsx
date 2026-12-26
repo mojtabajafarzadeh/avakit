@@ -379,7 +379,7 @@ export default function OcrPage() {
               </h3>
               <textarea
                 ref={textRef}
-                dir="rtl"
+                dir="auto"
                 rows={16}
                 value={text}
                 onChange={(e) => setEdited({ jobId: job.id, text: e.target.value })}

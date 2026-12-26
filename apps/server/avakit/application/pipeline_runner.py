@@ -26,22 +26,25 @@ def new_run_id() -> str:
 def _first_installed_engine(state: Any, kind: str) -> Any:
     """Pick the first engine of `kind` (sorted by id) whose default model is installed.
 
-    Falls back to the first engine of that kind when none declares models.
+    Falls back to the first engine of that kind that declares models (so the job reports
+    `model_not_found` clearly), then to any engine of that kind when none declares models.
     """
     candidates = [d for d in state.engines.list() if d.manifest.kind == kind]
     if not candidates:
         raise DomainError(
             ErrorCode.ENGINE_NOT_FOUND, f"no engine of kind `{kind}` is installed"
         )
-    with_models = [d for d in candidates if d.manifest.models]
+    # Installed models win over engines that declare no models (e.g. the reference echo
+    # engine): previously a model-less engine shadowed a fully installed one.
     for d in candidates:
-        if not d.manifest.models:
-            return d
-        mid = d.manifest.default_model_id()
-        if state.models.model_dir_if_installed(d, mid) is not None:
-            return d
-    # none complete: return the first with models so the job reports model_not_found clearly
-    return with_models[0] if with_models else candidates[0]
+        if d.manifest.models:
+            mid = d.manifest.default_model_id()
+            if state.models.model_dir_if_installed(d, mid) is not None:
+                return d
+    with_models = [d for d in candidates if d.manifest.models]
+    if with_models:
+        return with_models[0]
+    return candidates[0]
 
 
 def resolve_step_engine(state: Any, step: dict[str, Any]) -> Any:
@@ -193,6 +196,7 @@ def start_pipeline_run(
         "error_message": None,
     }
     state.pipeline_runs[run_id] = rec
+    _prune_old_runs(state)
     state.events.publish(
         {"event": "pipeline://started", "run_id": run_id, "pipeline_id": pipeline["id"]}
     )
@@ -200,6 +204,24 @@ def start_pipeline_run(
     task = asyncio.create_task(run_pipeline(state, pipeline_with_id, inputs, model_dir))
     state.pipeline_runs[run_id]["_task"] = task
     return rec
+
+
+MAX_RETAINED_PIPELINE_RUNS = 50
+
+
+def _prune_old_runs(state: Any) -> None:
+    """Keep the in-memory pipeline run history bounded (oldest finished runs are dropped)."""
+    excess = len(state.pipeline_runs) - MAX_RETAINED_PIPELINE_RUNS
+    if excess <= 0:
+        return
+    finished = [
+        r
+        for r in state.pipeline_runs.values()
+        if r.get("status") in ("done", "error", "cancelled")
+    ]
+    finished.sort(key=lambda r: r.get("finished_at") or r.get("started_at") or 0)
+    for r in finished[:excess]:
+        state.pipeline_runs.pop(r["run_id"], None)
 
 
 def cancel_pipeline_run(state: Any, run_id: str) -> dict[str, Any]:

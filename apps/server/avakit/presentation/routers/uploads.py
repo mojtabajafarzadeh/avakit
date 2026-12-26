@@ -6,6 +6,7 @@ and referenced in jobs as `{"upload_id": "<id>", "type": "file"|"audio"}`.
 """
 from __future__ import annotations
 
+import asyncio
 import mimetypes
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
@@ -37,8 +38,14 @@ async def create_upload(
             return self.f.file.read(n)
 
     try:
-        up = state.uploads.save_stream(
-            _Reader(file), file.filename, mime or file.content_type, max_bytes
+        # Copying the spooled file to <data_dir>/uploads is blocking disk I/O: run it in a
+        # worker thread so other requests/WebSocket events keep flowing during big uploads.
+        up = await asyncio.to_thread(
+            state.uploads.save_stream,
+            _Reader(file),
+            file.filename,
+            mime or file.content_type,
+            max_bytes,
         )
     except DomainError:
         raise

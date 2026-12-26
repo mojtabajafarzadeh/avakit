@@ -228,22 +228,23 @@ Cancelling
 
 ## ۵. مدل هم‌روندی (host و engine-sdk)
 
-هدف: خواندن و نوشتن پیام‌ها هرگز روی thread پردازش سنگین قفل نشوند و `cancel` در هر شرایطی به سرعت خوانده شود.
+هدف: خواندن و نوشتن پیام‌ها هرگز روی پردازش سنگین قفل نشوند و `cancel` در هر شرایطی به سرعت خوانده شود.
 
-### ۵.۱ در host (`Supervisor` + `ProtocolClient`)
-برای هر هسته سه thread جدا وجود دارد:
-1. **reader**: تنها مالک `ChildStdout`؛ فریم‌ها را می‌خواند، سقف‌ها را اعتبارسنجی می‌کند، `protocol_error` را تشخیص می‌دهد و هر پیام را به job مربوطه تحویل می‌دهد (به‌روزرسانی وضعیت job و ارسال رویداد به UI از طریق WebSocket). این thread هرگز منتظر UI یا پردازش قلب می‌ماند نمی‌شود؛ بنابراین هسته هیچ‌گاه به‌خاطر کندی host در خواندن خروجی قفل نمی‌شود.
-2. **writer**: تنها مالک `ChildStdin`؛ از دو کانال bounded می‌خواند:
-   - `control_tx` (ظرفیت 16): `cancel`، `end`، `shutdown`، `load`
-   - `data_tx` (ظرفیت 256): `audio_in`، `text_in`، `file_in`، `start`
-   writer با `crossbeam::select!` همیشه پیام کنترلی را بر پیام داده مقدم می‌دارد؛ در هر کانال ترتیب FIFO حفظ می‌شود. `cancel` پس از حداکثر یک frame در حال نوشتن به stdin می‌رسد، نه پس از ۲۵۶ frame صوتی.
-3. **stderr**: خط‌های لاگ هسته را به فایل لاگ برنامه می‌نویسد.
+### ۵.۱ در host (`Supervisor` روی asyncio)
 
-رفتار وقتی channel پر است:
-- **`control_tx` پر**: عملاً نمی‌شود (حداکثر 16 پیام کنترلی در صف)؛ فرستنده به صورت blocking send می‌فرستد و هرگز drop نمی‌شود.
-- **`data_tx` پر**: فرستنده (JobQueue یا thread صوت) به صورت blocking با مهلت `SEND_TIMEOUT = 5s` منتظر می‌ماند (`send_timeout`). اگر در ۵ ثانیه جا باز نشد، job با `error` و `code: "timeout"` پایانی می‌شود و host برای آن job `cancel` می‌فرستد؛ هیچ پیام داده‌ای به صورت خاموش drop نمی‌شود.
-- **بافر ضبط میکروفون پر**: میکروفون فقط در مرورگر (`getUserMedia` روی `localhost`) ضبط می‌شود و PCM f32 با WebSocket به host می‌رسد. هر frame صوتی ورودی در کانال `bounded(256)` host برای هسته صف می‌شود. اگر کانال پر باشد، host به‌جای drop کردن خاموش، با backpressure روی WebSocket کند می‌شود یا اگر مهلت `SEND_TIMEOUT = 5s` تمام شود job را با `error` و `code: "audio_overflow"` پایانی می‌کند (متن partial از دست نمی‌رود و در UI می‌ماند).
-- **reader→UI**: ارسال رویداد به WebSocket غیرمسدودکننده است (write به کانال bounded؛ اگر UI کند باشد نباید هسته را قفل کند)؛ وضعیت job در یک map محافظت‌شده به‌روزرسانی می‌شود.
+host یک event loop asyncio است (FastAPI/Uvicorn). برای هر هسته یک پروسه و یک `asyncio.Lock` (`engine_lock(engine_id)`) وجود دارد که `load`، `run_job`، `kill` و `shutdown` روی همان هسته را سریال می‌کند (هر هسته در هر لحظه یک job فعال دارد، بخش ۴). مدل هم‌روندی:
+
+1. **نوشتن (stdin)**: هر `send` یک frame را کامل می‌نویسد و سپس با مهلت `SEND_TIMEOUT = 5s` منتظر `drain()` می‌ماند. `send_inputs` یک تسک جدا در همان loop است که ورودی‌ها را پشت سر هم می‌فرستد و در پایان `end`:
+   - `audio_in` به فریم‌های ≤ ۱۰۰ms شکسته می‌شود (بخش ۳.۱)؛
+   - `text_in` بزرگ‌تر از ۸MB روی مرز کاراکتر UTF-8 به چند frame تقسیم می‌شود (بخش ۳.۵)؛
+   - ورودی زنده (میکروفون) از یک `asyncio.Queue` با backpressure خوانده می‌شود. اگر ارسال یک frame بیش از `SEND_TIMEOUT` طول بکشد، `overflow` اعلام می‌شود، تسک ورودی تمام می‌شود و job با `error` و `code: "audio_overflow"` پایانی می‌یابد (متن partial از دست نمی‌رود).
+2. **خواندن (stdout)**: حلقه `_run_job` یک `recv` پایدار (یک تسک `read_frame`) دارد و با `asyncio.wait` هم‌زمان روی سه چیز منتظر می‌ماند: فریم بعدی هسته، پایان/خطای تسک ورودی، و `cancel_event` (یا `overflow`). `read_frame` هرگز وسط frame cancel نمی‌شود؛ فقط `timeout` می‌خورد تا ترتیب frameها نشکند.
+3. **اولویت `cancel`**: به‌محض `cancel_event.set()` حلقه بدون انتظار برای frame بعدی بیدار می‌شود، `cancel` را می‌فرستد و `cancel_deadline = now + CANCEL_TIMEOUT_S` (۵ ثانیه) را روی همان انتظار اعمال می‌کند. اگر هسته تا پایان مهلت پیام پایانی نفرستد، پروسه kill (و در صورت نیاز restart) می‌شود و job با `timeout` پایانی می‌یابد. `cancel` پس از حداکثر یک frame در حال نوشتن به stdin می‌رسد، چون ارسال ورودی و cancel در همان loop و بدون بلوکه‌شدن پیش می‌روند.
+4. **خطای تسک ورودی**: اگر ارسال ورودی شکست بخورد (pipe بسته، frame خیلی بزرگ و…)، خطا در همان حلقه خواندن دیده می‌شود، هسته بسته می‌شود تا job بعدی از پروسه سالم شروع کند و job با `error`/`protocol_error` پایانی می‌یابد؛ هیچ‌گاه منتظر پاسخ هسته‌ای که دیگر نمی‌آید نمی‌ماند.
+5. **stderr**: یک تسک خطوط لاگ هسته را به `<data_dir>/logs/engine-<id>.log` می‌نویسد.
+6. **خواندن خروجی هرگز منتظر UI نیست**: رویدادها در صف‌های asyncio (`EventHub`) push می‌شوند؛ کندی مرورگر فقط صف را پر می‌کند و به هسته فشار نمی‌آورد (فشار فقط از طریق پر شدن pipe stdout منتقل می‌شود). کارهای سنگین (decode/resample صوت، encode WAV، hash مدل‌ها، رندر PDF، ذخیره artifact، نوشتن upload) با `asyncio.to_thread` بیرون از event loop اجرا می‌شوند.
+
+نکته: کانال‌های جداگانه `control_tx`/`data_tx` که در طراحی اولیه برای host در نظر گرفته شده بود در پیاده‌سازی فعلی وجود ندارد؛ به‌جای آن‌ها تکه‌بندی ورودی + مهلت `send` + بیدارشدن روی `cancel_event` همان تضمین‌ها را می‌دهند (هیچ پیام داده‌ای خاموش drop نمی‌شود).
 
 ### ۵.۲ در engine-sdk (`crates/engine-sdk`)
 `engine_sdk::run(engine)` دو thread کمکی و یک thread اصلی می‌سازد:
@@ -251,7 +252,7 @@ Cancelling
 2. **reader**: تنها مالک stdin؛ فریم‌ها را می‌خواند و:
    - پیام `cancel`: بلافاصله `cancel_flag` (AtomicBool) مربوط به job فعلی را `true` می‌کند و یک سیگنال کنترلی به inference می‌دهد؛
    - `shutdown` یا EOF: سیگنال خروج می‌دهد؛
-   - بقیه پیام‌ها: در `in_tx` قرار می‌دهد (در صورت پر بودن، reader منتظر می‌ماند و فشار به host منتقل می‌شود؛ host خودش کانال bounded دارد). این انتظار فقط وقتی رخ می‌دهد که هسته از host عقب باشد و چون host پس از `cancel` دیگر داده نمی‌فرستد، `cancel` تاریخ خیلی کند نمی‌شود.
+   - بقیه پیام‌ها: در `in_tx` قرار می‌دهد (در صورت پر بودن، reader منتظر می‌ماند و فشار از طریق pipe به host منتقل می‌شود؛ host هم ورودی را تکه‌تکه و با مهلت `SEND_TIMEOUT` می‌فرستد). این انتظار فقط وقتی رخ می‌دهد که هسته از host عقب باشد و چون host پس از `cancel` دیگر داده نمی‌فرستد، `cancel` خیلی کند نمی‌شود.
 3. **writer**: تنها مالک stdout؛ از کانال bounded `out_tx` (ظرفیت 256 frame) فریم‌ها را serialize و می‌نویسد.
 
 رفتار وقتی channel پر است (engine → host):
@@ -294,12 +295,12 @@ Cancelling
 | مهلت `hello` پس از spawn | 10 ثانیه (پیش‌فرض) |
 | مهلت `load` → `ready` | 60 ثانیه |
 | مهلت `cancel` → پیام پایانی | 5 ثانیه، سپس kill و restart و `error`/`timeout` |
-| مهلت `send` در کانال داده | 5 ثانیه (`SEND_TIMEOUT`) |
+| مهلت `send` (هر frame) | 5 ثانیه (`SEND_TIMEOUT`)؛ در ورودی زنده به `audio_overflow` منجر می‌شود |
 | مهلت `shutdown` → exit | 3 ثانیه، سپس kill |
-| ظرفیت `data_tx`/`in_tx`/`out_tx` | 256 frame (bounded) |
-| ظرفیت `control_tx` | 16 frame |
-| فاصله بررسی cancel در حلقه ارسال | 50 میلی‌ثانیه |
-| بافر ضبط میکروفون | 128 بلوک × 2048 نمونه |
+| ظرفیت `in_tx`/`out_tx` (engine-sdk) | 256 frame (bounded) |
+| ظرفیت `control_tx` (engine-sdk) | 16 frame |
+| فاصله بررسی cancel در حلقه ارسال استریم | 50 میلی‌ثانیه |
+| بلوک ضبط میکروفون (مرورگر) | 1024 نمونه در AudioWorklet، سپس ریسمپل به نرخ هسته و ارسال فوری روی WebSocket |
 | restart خودکار پس از crash | یک بار؛ اگر دوباره شکست خورد خطای `engine_crashed` |
 | unload هسته بیکار | 5 دقیقه (کارت ۱۸) |
 

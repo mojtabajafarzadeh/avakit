@@ -26,10 +26,7 @@ const SETTING_LABELS: Record<string, string> = {
   max_audio_seconds: 'حداکثر مدت صوت (ثانیه)',
   pdf_render_dpi: 'DPI رندر PDF',
   max_pdf_pages: 'حداکثر صفحات PDF',
-  preview_audio_rate: 'نرخ نمونه‌برداری پیش‌نمایش صوتی (Hz)',
-  log_level: 'سطح لاگ',
   mic_device_label: 'نام دستگاه میکروفون (label مرورگر)',
-  mic_sample_rate: 'نرخ نمونه‌برداری میکروفون (Hz)',
   mic_language: 'زبان میکروفون (کد زبان)',
 };
 
@@ -41,11 +38,8 @@ const SETTING_HINTS: Record<string, string> = {
   max_audio_seconds: 'سقف مدت صوت decoded برای هر کار.',
   pdf_render_dpi: 'رزولوشن رندر صفحات PDF برای OCR (پیش‌فرض ۲۰۰).',
   max_pdf_pages: 'سقف تعداد صفحات PDF در هر کار.',
-  preview_audio_rate: 'نرخ نمونه‌برداری تکه‌های صوتی که هنگام پردازش به UI فرستاده می‌شوند.',
-  log_level: 'سطح لاگ برنامه (debug، info، warning، error).',
-  mic_device_label: 'اگر خالی باشد اولین میکروفون انتخاب می‌شود. میکروفون‌های در دسترس در صفحه‌های STT/Denoise برگرفته از مرورگر است.',
-  mic_sample_rate: 'نرخ نمونه‌برداری ضبط میکروفون در مرورگر (۸۰۰۰ تا ۴۸۰۰۰).',
-  mic_language: 'زبان پیش‌فرض برای ورودی میکروفون (برای هسته‌هایی که پارامتر language دارند).',
+  mic_device_label: 'اگر خالی باشد اولین میکروفون انتخاب می‌شود. میکروفون‌های در دسترس از مرورگر خوانده می‌شوند.',
+  mic_language: 'زبان پیش‌فرض ورودی میکروفون (برای هسته‌هایی که پارامتر language دارند).',
 };
 
 export default function SettingsPage() {

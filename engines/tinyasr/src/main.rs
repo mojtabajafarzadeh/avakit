@@ -3,8 +3,8 @@
 //! Models: `en-fa` (default) and `shenava-rizeh-v1.6` (both TZF3/5 `.tzf`) plus the shared
 //! `silero_vad.onnx` (the tinyasr-compatible one, see docs/spikes.md).
 //!
-//! `load` expects `model_dir` to contain the `.tzf` file for `model_id` and `silero_vad.onnx`
-//! (looked up in model_dir, then its parents up to 3 levels as a shared VAD fallback).
+//! `load` expects `model_dir` to contain the `.tzf` file named `<model_id>.tzf` and
+//! `silero_vad.onnx` (both are declared model files in `engine.json`).
 //!
 //! Input: `audio_in` frames of 16 kHz mono f32 (host decodes/resamples with ffmpeg).
 //! Output: live `partial` messages (committed/provisional per docs/protocol.md §3.4) and a
@@ -30,6 +30,8 @@ const ENGINE_VERSION: &str = "0.1.0";
 enum WorkerMsg {
     Audio(Vec<f32>),
     End,
+    /// Stop the job now (cancel): no final `finish()` decode is run.
+    Cancel,
 }
 
 struct JobWorker {
@@ -57,31 +59,16 @@ impl Default for TinyasrEngine {
 
 impl TinyasrEngine {
     fn find_model_file(dir: &std::path::Path, model_id: &str) -> Option<std::path::PathBuf> {
+        // Only the model's own file: falling back to the first `.tzf` in the directory used
+        // to load a different model silently when the requested one was missing.
         let named = dir.join(format!("{model_id}.tzf"));
-        if named.is_file() {
-            return Some(named);
-        }
-        let mut found: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
-            .ok()?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("tzf"))
-            .collect();
-        found.sort();
-        found.into_iter().next()
+        named.is_file().then_some(named)
     }
 
     fn find_vad(dir: &std::path::Path) -> Option<std::path::PathBuf> {
-        let mut cur = Some(dir);
-        for _ in 0..4 {
-            let Some(d) = cur else { break };
-            let p = d.join(DEFAULT_VAD_NAME);
-            if p.is_file() {
-                return Some(p);
-            }
-            cur = d.parent();
-        }
-        None
+        // `silero_vad.onnx` is a declared file of every tinyasr model and lives in `model_dir`.
+        let p = dir.join(DEFAULT_VAD_NAME);
+        p.is_file().then_some(p)
     }
 
     /// Text of a tinyasr word list with the tinyasr spacing rule (space unless `join`).
@@ -139,7 +126,6 @@ impl TinyasrEngine {
                             segments
                                 .push(json!({"start": start, "end": end, "text": text.clone()}));
                             job.partial(&text, "");
-                            job.progress(end.max(0.0), None);
                         }
                         Event::Partial { open, tail } => {
                             let mut provisional = TinyasrEngine::words_text(open);
@@ -183,6 +169,11 @@ impl TinyasrEngine {
                                 handling(ev, &mut committed, &mut segments);
                             }
                             finished = true;
+                            break;
+                        }
+                        WorkerMsg::Cancel => {
+                            // Cancelled: skip the final `finish()` decode so the runtime can emit
+                            // `cancelled` well within the 5 s cancel deadline.
                             break;
                         }
                     }
@@ -242,10 +233,7 @@ impl Engine for TinyasrEngine {
         let vad_file = Self::find_vad(dir).ok_or_else(|| {
             EngineError::new(
                 "model_not_found",
-                format!(
-                    "{DEFAULT_VAD_NAME} not found in {} or its parents",
-                    ctx.model_dir
-                ),
+                format!("{DEFAULT_VAD_NAME} not found in {}", ctx.model_dir),
             )
         })?;
         let asr = std::fs::read(&model_file).map_err(|e| {
@@ -359,10 +347,10 @@ impl Engine for TinyasrEngine {
     }
 
     fn cancel(&mut self, _job: &JobContext) -> EngineResult<()> {
-        // Stop the worker (it checks the job's cancel flag between audio chunks and skips
-        // work), then join it so the next job starts clean.
+        // Stop the worker without a final decode (it checks the job's cancel flag between audio
+        // chunks and skips events), then join it so the next job starts clean.
         if let Some(worker) = self.worker.take() {
-            let _ = worker.tx.send(WorkerMsg::End);
+            let _ = worker.tx.send(WorkerMsg::Cancel);
             drop(worker.tx);
             let _ = worker.handle.join();
         }

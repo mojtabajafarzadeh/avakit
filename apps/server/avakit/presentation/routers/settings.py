@@ -105,5 +105,15 @@ async def read_log(name: str, request: Request, tail: int = 200):
         
         raise DomainError(ErrorCode.NOT_FOUND, f"log `{name}` not found")
     tail = max(1, min(int(tail), 5000))
-    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    # Only read the tail of the file so a large engine log cannot exhaust memory.
+    max_bytes = 4 * 1024 * 1024
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        size = f.tell()
+        start = max(0, size - max_bytes)
+        f.seek(start)
+        data = f.read()
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    if start > 0 and lines:
+        lines = lines[1:]  # the first line is likely cut mid-line
     return {"name": name, "tail": tail, "lines": lines[-tail:], "total_lines": len(lines)}

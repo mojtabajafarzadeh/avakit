@@ -3,9 +3,10 @@
 The host only listens on loopback. On top of that:
 - `Host` header must be a loopback name or IP with the server port (defeats DNS rebinding:
   a malicious site resolving evil.example to 127.0.0.1 sends `Host: evil.example`).
-- Browser requests carrying an `Origin` header must come from the same origin
-  (http://localhost:<port>, http://127.0.0.1:<port>); cross-site `fetch`/WebSocket from
-  other websites is rejected with 403.
+- Browser requests carrying an `Origin` header must come from a loopback origin
+  (http://localhost[:port], http://127.0.0.1[:port]; this includes the Vite dev server on
+  127.0.0.1:5173 through its proxy); cross-site `fetch`/WebSocket from other websites is
+  rejected with 403.
 - Mutating requests (POST/PUT/PATCH/DELETE) and WebSocket connections must carry the
   session token in `X-Avakit-Token` (REST) or `?token=` (WebSocket). The token is generated
   per server start (or taken from AVAKIT_TOKEN) and printed by run.sh; this stops other local
@@ -56,6 +57,7 @@ def origin_allowed(origin: str | None, port: int) -> bool:
         return True  # non-browser clients (curl, tests) have no Origin
     try:
         u = urlsplit(origin)
+        _ = u.port  # invalid ports (e.g. http://localhost:abc) raise ValueError here
     except ValueError:
         return False
     if u.scheme not in ("http", "https") or not u.hostname:
@@ -63,8 +65,9 @@ def origin_allowed(origin: str | None, port: int) -> bool:
     host = u.hostname.lower()
     if host not in LOOPBACK_HOSTS:
         return False
-    if u.port is not None and u.port != port:
-        return False
+    # Loopback pages on any port are accepted: besides the host's own origin this lets the
+    # same-machine Vite dev server (127.0.0.1:5173) call the API through its proxy. Non-loopback
+    # origins (other websites) are always rejected, and the session token still gates the API.
     return True
 
 

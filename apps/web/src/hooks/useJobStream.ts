@@ -41,16 +41,25 @@ export function useJobStream(opts: JobStreamOptions = {}): UseJobStreamResult {
   const [state, setState] = useState<JobStreamState>(INITIAL);
   const jobIdRef = useRef<string | null>(null);
   const optsRef = useRef(opts);
+  const pendingRef = useRef<JobEvent[]>([]);
+  const terminalNotifiedRef = useRef<string | null>(null);
   useEffect(() => {
     optsRef.current = opts;
   });
 
-  useJobEvents((ev) => {
-    optsRef.current.onEvent?.(ev);
+  const applyEvent = useCallback((ev: JobEvent) => {
     const id = jobIdRef.current;
-    if (!id) return;
     const evJob = ev.job as Job | undefined;
     const evJobId = ev.job_id ?? evJob?.id;
+    if (!id) {
+      // Events that arrive before the POST response carries the job id (a fast job may emit
+      // partials or audio chunks first) are buffered and replayed once the id is known.
+      if (evJobId) {
+        pendingRef.current.push(ev);
+        if (pendingRef.current.length > 2000) pendingRef.current.shift();
+      }
+      return;
+    }
     if (evJobId !== id) return;
     if (ev.event === 'job://started') {
       if (evJob) setState((s) => ({ ...s, job: evJob }));
@@ -80,8 +89,16 @@ export function useJobStream(opts: JobStreamOptions = {}): UseJobStreamResult {
     }
     if (ev.event === 'job://terminal' && evJob) {
       setState((s) => ({ ...s, job: evJob }));
-      optsRef.current.onTerminal?.(evJob);
+      if (terminalNotifiedRef.current !== evJob.id) {
+        terminalNotifiedRef.current = evJob.id;
+        optsRef.current.onTerminal?.(evJob);
+      }
     }
+  }, []);
+
+  useJobEvents((ev) => {
+    optsRef.current.onEvent?.(ev);
+    applyEvent(ev);
   });
 
   // Poll the job while it is active: covers events missed between POST /api/jobs and the
@@ -99,7 +116,10 @@ export function useJobStream(opts: JobStreamOptions = {}): UseJobStreamResult {
           if (cancelled) return;
           setState((s) => (s.job && s.job.id === j.id ? { ...s, job: j } : s));
           if (j.status === 'done' || j.status === 'error' || j.status === 'cancelled') {
-            optsRef.current.onTerminal?.(j);
+            if (terminalNotifiedRef.current !== j.id) {
+              terminalNotifiedRef.current = j.id;
+              optsRef.current.onTerminal?.(j);
+            }
           }
         })
         .catch(() => undefined);
@@ -110,30 +130,39 @@ export function useJobStream(opts: JobStreamOptions = {}): UseJobStreamResult {
     };
   }, [activeJobId]);
 
-  const start = useCallback(async (req: StartJobRequest): Promise<Job | null> => {
-    jobIdRef.current = null;
-    setState({ ...INITIAL, starting: true });
-    try {
-      const job = await startJob(req);
-      jobIdRef.current = job.id;
-      setState((s) => ({ ...s, job, starting: false }));
-      // The job may already have produced partials before we knew its id; sync once.
+  const start = useCallback(
+    async (req: StartJobRequest): Promise<Job | null> => {
+      jobIdRef.current = null;
+      pendingRef.current = [];
+      terminalNotifiedRef.current = null;
+      setState({ ...INITIAL, starting: true });
       try {
-        const fresh = await getJob(job.id);
-        setState((s) => (s.job && s.job.id === fresh.id ? { ...s, job: fresh } : s));
-      } catch {
-        // ignore
+        const job = await startJob(req);
+        jobIdRef.current = job.id;
+        setState((s) => ({ ...s, job, starting: false }));
+        // Replay the events that arrived while the POST response was in flight.
+        const buffered = pendingRef.current;
+        pendingRef.current = [];
+        for (const ev of buffered) applyEvent(ev);
+        // The job may already have produced partials/text before we knew its id; sync once.
+        try {
+          const fresh = await getJob(job.id);
+          setState((s) => (s.job && s.job.id === fresh.id ? { ...s, job: fresh } : s));
+        } catch {
+          // ignore
+        }
+        return job;
+      } catch (e) {
+        setState((s) => ({
+          ...s,
+          starting: false,
+          error: e instanceof Error ? e.message : String(e),
+        }));
+        return null;
       }
-      return job;
-    } catch (e) {
-      setState((s) => ({
-        ...s,
-        starting: false,
-        error: e instanceof Error ? e.message : String(e),
-      }));
-      return null;
-    }
-  }, []);
+    },
+    [applyEvent],
+  );
 
   const cancel = useCallback(async () => {
     const id = jobIdRef.current;
@@ -153,6 +182,8 @@ export function useJobStream(opts: JobStreamOptions = {}): UseJobStreamResult {
 
   const reset = useCallback(() => {
     jobIdRef.current = null;
+    pendingRef.current = [];
+    terminalNotifiedRef.current = null;
     setState(INITIAL);
   }, []);
 

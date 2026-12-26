@@ -63,23 +63,13 @@ impl Default for DpdfnetEngine {
 }
 
 fn find_model(dir: &Path, model_id: &str) -> Option<std::path::PathBuf> {
+    // Only the declared names are accepted: falling back to "any .onnx in the directory"
+    // could silently load the wrong model.
     let candidates = [
         dir.join(format!("{model_id}.onnx")),
         dir.join("dpdfnet_baseline.onnx"),
     ];
-    for c in candidates {
-        if c.is_file() {
-            return Some(c);
-        }
-    }
-    let mut found: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("onnx"))
-        .collect();
-    found.sort();
-    found.into_iter().next()
+    candidates.into_iter().find(|c| c.is_file())
 }
 
 impl Engine for DpdfnetEngine {
@@ -103,7 +93,10 @@ impl Engine for DpdfnetEngine {
         let model_path = find_model(dir, ctx.model_id).ok_or_else(|| {
             EngineError::new(
                 "model_not_found",
-                format!("no .onnx model in {}", ctx.model_dir),
+                format!(
+                    "no `{}.onnx` or `dpdfnet_baseline.onnx` in {}",
+                    ctx.model_id, ctx.model_dir
+                ),
             )
         })?;
         let threads = ctx
@@ -144,9 +137,12 @@ impl Engine for DpdfnetEngine {
             ..Default::default()
         };
 
-        // Drop any previous denoisers before (re)loading.
-        self.denoiser = None;
-        self.online = None;
+        // Build the new denoiser into locals and only replace the current one after it loaded:
+        // a failed reload must keep the previously loaded model (the runtime stays in Loaded
+        // state on a failed `load`, so dropping the old model here would desync it from host).
+        let mut new_offline: Option<OfflineSpeechDenoiser> = None;
+        let mut new_online: Option<OnlineSpeechDenoiser> = None;
+        let mut new_rate = self.sample_rate;
         match mode {
             DenoiseMode::Offline => {
                 let config = OfflineSpeechDenoiserConfig { model: model_cfg };
@@ -166,8 +162,8 @@ impl Engine for DpdfnetEngine {
                         format!("invalid sample rate reported by sherpa-onnx: {sr}"),
                     ));
                 }
-                self.sample_rate = sr;
-                self.denoiser = Some(denoiser);
+                new_rate = sr;
+                new_offline = Some(denoiser);
             }
             DenoiseMode::Streaming => {
                 let config = OnlineSpeechDenoiserConfig { model: model_cfg };
@@ -187,10 +183,13 @@ impl Engine for DpdfnetEngine {
                         format!("invalid sample rate reported by sherpa-onnx: {sr}"),
                     ));
                 }
-                self.sample_rate = sr;
-                self.online = Some(online);
+                new_rate = sr;
+                new_online = Some(online);
             }
         }
+        self.denoiser = new_offline;
+        self.online = new_online;
+        self.sample_rate = new_rate;
         self.mode = mode;
         Ok(())
     }

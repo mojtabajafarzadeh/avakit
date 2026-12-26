@@ -168,13 +168,29 @@ class AppState:
             self.db.close()
 
 
+UPLOAD_TTL_SECONDS = 24 * 3600
+_UPLOAD_CLEANUP_INTERVAL_S = 600.0
+
+
 async def _idle_unload_loop(state: AppState) -> None:
     """PLAN card 17: unload idle engines after `idle_unload_seconds` (default 300, 0 disables).
 
-    Ticks every 250 ms so a settings change takes effect immediately.
+    Ticks every 250 ms so a settings change takes effect immediately. Every 10 minutes it also
+    removes browser uploads older than UPLOAD_TTL_SECONDS from `<data_dir>/uploads`.
     """
+    last_cleanup = time.monotonic()
     while True:
         await asyncio.sleep(0.25)
+        if time.monotonic() - last_cleanup >= _UPLOAD_CLEANUP_INTERVAL_S:
+            last_cleanup = time.monotonic()
+            try:
+                removed = await asyncio.to_thread(
+                    state.uploads.cleanup_older_than, UPLOAD_TTL_SECONDS
+                )
+                if removed:
+                    log.info("removed %d expired uploads", removed)
+            except Exception as e:  # noqa: BLE001
+                log.warning("upload cleanup error: %s", e)
         try:
             idle = float(state.settings_store.get("idle_unload_seconds") or 0)
         except (TypeError, ValueError):
@@ -412,7 +428,6 @@ async def prepare_single_inputs(
     state: AppState,
     descriptor: EngineDescriptor,
     inputs: list[dict[str, Any]],
-    tmp_dir: Path,
 ) -> list[dict[str, Any]]:
     """Prepare inputs for one engine job (PDF expansion is handled by the caller)."""
     accepted = accepts_types(descriptor)
@@ -494,8 +509,16 @@ async def run_job_task(
     """Execute one job to a terminal state, publishing job events to WebSocket subscribers."""
     publish = state.events.publish
     job_tmp: Path | None = None
+    cancel_event = state.job_cancel.setdefault(job.id, asyncio.Event())
     try:
+        if cancel_event.is_set():
+            # Cancelled while still queued: no engine is started and no model is loaded.
+            job.status = JobStatus.CANCELLED
+            return
         async with state.semaphore:
+            if cancel_event.is_set():
+                job.status = JobStatus.CANCELLED
+                return
             job.status = JobStatus.RUNNING
             publish({"event": "job://started", "job": job.to_dict()})
             descriptor = state.engines.get(job.engine_id)
@@ -503,7 +526,6 @@ async def run_job_task(
             job.model_id = model_id
             job.params = effective_params(descriptor, job.params)
             resolved_model_dir = resolve_model_dir(state, descriptor, model_id, model_dir)
-            cancel_event = state.job_cancel.setdefault(job.id, asyncio.Event())
             accepted = required_accept_types(descriptor)
             inputs = [await _resolve_artifact_input(state, i) for i in inputs]
 
@@ -538,7 +560,7 @@ async def run_job_task(
                 ]
                 page_count = len(plans)
             else:
-                prepared = await prepare_single_inputs(state, descriptor, inputs, job_tmp or Path("."))
+                prepared = await prepare_single_inputs(state, descriptor, inputs)
                 plans = [(1, prepared)]
                 page_count = 1
 
@@ -553,8 +575,13 @@ async def run_job_task(
                     try:
                         d = json.loads(frame.payload.decode("utf-8"))
                         if isinstance(d, dict):
-                            ev["committed"] = str(d.get("committed", ""))
-                            ev["provisional"] = str(d.get("provisional", ""))
+                            committed = str(d.get("committed", ""))
+                            provisional = str(d.get("provisional", ""))
+                            ev["committed"] = committed
+                            ev["provisional"] = provisional
+                            # Keep GET /api/jobs/{id} in sync with the live partial text.
+                            job.partial_committed += committed
+                            job.partial_provisional = provisional
                     except (UnicodeDecodeError, json.JSONDecodeError):
                         pass
                 publish(ev)
@@ -634,7 +661,10 @@ async def run_job_task(
                     job.result = last_result
                 job.status = JobStatus.DONE
                 try:
-                    _save_artifacts(state, job, descriptor, job.result or {})
+                    # Encoding a long WAV is CPU work: keep it off the event loop.
+                    await asyncio.to_thread(
+                        _save_artifacts, state, job, descriptor, job.result or {}
+                    )
                 except DomainError as e:
                     log.error("could not store artifact for job %s: %s", job.id, e.message)
                     job.artifact_error = e.message
@@ -704,6 +734,7 @@ def start_job(
     )
     state.jobs[job_id] = job
     state.job_cancel[job_id] = asyncio.Event()
+    _prune_old_jobs(state)
     task = asyncio.create_task(run_job_task(state, job, inputs, model_dir))
     state.job_tasks[job_id] = task
 
@@ -712,6 +743,25 @@ def start_job(
 
     task.add_done_callback(_cleanup)
     return job
+
+
+MAX_RETAINED_JOBS = 200
+
+
+def _prune_old_jobs(state: AppState) -> None:
+    """Keep the in-memory job history bounded: drop the oldest terminal jobs past the cap."""
+    excess = len(state.jobs) - MAX_RETAINED_JOBS
+    if excess <= 0:
+        return
+    finished = [
+        j
+        for j in state.jobs.values()
+        if j.status in (JobStatus.DONE, JobStatus.CANCELLED, JobStatus.ERROR)
+        and state.job_tasks.get(j.id) is None
+    ]
+    finished.sort(key=lambda j: j.finished_at or j.created_at)
+    for j in finished[:excess]:
+        state.jobs.pop(j.id, None)
 
 
 def cancel_job(state: AppState, job_id: str) -> Job:

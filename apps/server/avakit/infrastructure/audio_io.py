@@ -9,7 +9,9 @@ import asyncio
 import logging
 import shutil
 import struct
-import subprocess
+import sys
+from array import array
+from collections.abc import Sequence
 from pathlib import Path
 
 from ..domain.errors import DomainError, ErrorCode, ResourceExhaustedError
@@ -46,7 +48,7 @@ def ffmpeg_available() -> bool:
     return shutil.which("ffmpeg") is not None
 
 
-def wav_pcm16_chunks(samples: list[float], rate: int, channels: int = 1) -> list[bytes]:
+def wav_pcm16_chunks(samples: Sequence[float], rate: int, channels: int = 1) -> list[bytes]:
     """One 16-bit PCM WAV clip per call is not possible with a streaming header; returns
     the raw 16-bit PCM payload (little-endian) for `samples`."""
     clipped = [
@@ -76,7 +78,7 @@ def wav_header(rate: int, channels: int = 1, bits: int = 16) -> bytes:
     )
 
 
-def encode_f32_to_wav(samples: list[float], rate: int, channels: int = 1) -> bytes:
+def encode_f32_to_wav(samples: Sequence[float], rate: int, channels: int = 1) -> bytes:
     """Encode mono f32 samples as 16-bit PCM WAV bytes (stdlib `wave`)."""
     import io
     import wave
@@ -93,31 +95,17 @@ def encode_f32_to_wav(samples: list[float], rate: int, channels: int = 1) -> byt
     return buf.getvalue()
 
 
-def ffprobe_duration(path: Path) -> float | None:
-    """Duration in seconds from ffprobe, or None if unavailable/unknown."""
-    exe = shutil.which("ffprobe")
-    if exe is None:
-        return None
-    try:
-        out = subprocess.run(
-            [exe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        txt = out.stdout.strip()
-        return float(txt) if txt and txt != "N/A" else None
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        return None
-
-
 async def decode_audio_to_f32(
     input_path: Path,
     target_rate: int,
     channels: int = 1,
     max_seconds: float = MAX_AUDIO_SECONDS,
-) -> list[float]:
-    """Decode any ffmpeg-supported audio file to mono f32 samples at `target_rate`."""
+) -> array:
+    """Decode any ffmpeg-supported audio file to mono f32 samples at `target_rate`.
+
+    Returns `array("f")` (4 bytes per sample) so a 30-minute file is ~115MB instead of the
+    hundreds of MB a list of Python floats would take; callers only slice/iterate it.
+    """
     if not Path(input_path).is_file():
         raise DomainError(ErrorCode.INVALID_INPUT, f"audio file not found: {input_path}")
     if not ffmpeg_available():
@@ -140,14 +128,14 @@ async def decode_audio_to_f32(
     )
     assert proc.stdout is not None and proc.stderr is not None
     max_bytes = int(max_seconds * target_rate) * 4
-    chunks: list[bytes] = []
+    samples = array("f")
+    leftover = b""
     total = 0
     try:
         while True:
             chunk = await proc.stdout.read(1 << 16)
             if not chunk:
                 break
-            chunks.append(chunk)
             total += len(chunk)
             if total > max_bytes:
                 proc.kill()
@@ -155,6 +143,11 @@ async def decode_audio_to_f32(
                 raise ResourceExhaustedError(
                     f"audio is longer than the {int(max_seconds)} second limit"
                 )
+            data = leftover + chunk
+            usable = (len(data) // 4) * 4
+            if usable:
+                samples.frombytes(data[:usable])
+            leftover = data[usable:]
         stderr = await proc.stderr.read()
         await proc.wait()
     finally:
@@ -170,11 +163,11 @@ async def decode_audio_to_f32(
             ErrorCode.INVALID_INPUT,
             f"ffmpeg could not decode audio: {msg[-1] if msg else 'unknown error'}",
         )
-    raw = b"".join(chunks)
-    if not raw:
+    if sys.byteorder != "little":
+        samples.byteswap()
+    if not samples:
         raise DomainError(ErrorCode.INVALID_INPUT, "decoded audio is empty")
-    n = len(raw) // 4
-    return list(struct.unpack(f"<{n}f", raw[: n * 4]))
+    return samples
 
 
 def pdf_page_count(path: Path) -> int:
@@ -235,7 +228,16 @@ def render_pdf_pages(
                         f"PDF page {i + 1} renders to {w}x{h}; the limit is {MAX_PDF_PAGE_PIXELS} pixels"
                     )
                 bitmap = page.render(scale=scale)
-                pil = bitmap.to_pil()
+                try:
+                    pil = bitmap.to_pil()
+                except ImportError as e:
+                    # pypdfium2's to_pil() needs Pillow; without it every PDF job failed with
+                    # an opaque "internal error".
+                    raise DomainError(
+                        ErrorCode.RUNTIME_ERROR,
+                        "Pillow is not installed (needed to save rendered PDF pages); "
+                        "install it with: pip install Pillow",
+                    ) from e
                 out = out_dir / f"{artifact_id}-p{i + 1:03d}.png"
                 pil.save(out, format="PNG")
                 outputs.append(out)

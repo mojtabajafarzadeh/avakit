@@ -39,9 +39,7 @@ def _model_dict(state: AppState, desc: EngineDescriptor, spec: ModelSpec) -> dic
     return d
 
 
-@router.get("/models")
-async def list_models(request: Request):
-    state: AppState = request.app.state.avakit
+def _list_models(state: AppState) -> dict[str, Any]:
     engines_out: list[dict[str, Any]] = []
     models_out: list[dict[str, Any]] = []
     for desc in state.engines.list():
@@ -58,11 +56,20 @@ async def list_models(request: Request):
     return {"engines": engines_out, "models": models_out}
 
 
+@router.get("/models")
+async def list_models(request: Request):
+    state: AppState = request.app.state.avakit
+    # The first status check after a restart hashes model files (disk/CPU); keep it off the
+    # event loop so other API calls and WebSocket events are not delayed (subsequent calls hit
+    # ModelManager's verification cache).
+    return await asyncio.to_thread(_list_models, state)
+
+
 @router.get("/models/{engine_id}/{model_id}")
 async def get_model(engine_id: str, model_id: str, request: Request):
     state: AppState = request.app.state.avakit
     desc, spec = _find_model(state, engine_id, model_id)
-    return _model_dict(state, desc, spec)
+    return await asyncio.to_thread(_model_dict, state, desc, spec)
 
 
 async def _run_download(
@@ -93,6 +100,8 @@ async def start_download(
     """
     state: AppState = request.app.state.avakit
     desc, spec = _find_model(state, engine_id, model_id)
+    if not spec.files:
+        raise InvalidModelError(f"model `{spec.id}` declares no files")
     file_name = req.file if req is not None else None
     if file_name is not None and not any(f.name == file_name for f in spec.files):
         raise InvalidModelError(f"model `{spec.id}` has no file `{file_name}`")
@@ -104,8 +113,6 @@ async def start_download(
     if wait:
         await coro
         return _model_dict(state, desc, spec)
-    if not spec.files:
-        raise InvalidModelError(f"model `{spec.id}` declares no files")
     task = asyncio.create_task(coro)
     state.model_tasks[key] = task
 
@@ -124,8 +131,8 @@ async def import_model(
     """Import one model file from a path on this machine (server-side local file)."""
     state: AppState = request.app.state.avakit
     desc, spec = _find_model(state, engine_id, model_id)
-    state.models.import_file(desc, spec.id, req.file, req.source_path)
-    return _model_dict(state, desc, spec)
+    await asyncio.to_thread(state.models.import_file, desc, spec.id, req.file, req.source_path)
+    return await asyncio.to_thread(_model_dict, state, desc, spec)
 
 
 @router.post("/models/{engine_id}/{model_id}/import-upload")
@@ -141,10 +148,12 @@ async def import_model_upload(
     desc, spec = _find_model(state, engine_id, model_id)
     tmp_path = await _save_upload(upload, state.tmp_dir, _upload_limit(state))
     try:
-        state.models.import_file(desc, spec.id, file_name, str(tmp_path))
+        await asyncio.to_thread(
+            state.models.import_file, desc, spec.id, file_name, str(tmp_path)
+        )
     finally:
         tmp_path.unlink(missing_ok=True)
-    return _model_dict(state, desc, spec)
+    return await asyncio.to_thread(_model_dict, state, desc, spec)
 
 
 async def _save_upload(upload: UploadFile, tmp_dir: Path, limit: int, prefix: str = "model-upload-") -> Path:
@@ -191,8 +200,10 @@ async def import_model_pack(
     """Install a model from a zip model pack located at a path on this machine."""
     state: AppState = request.app.state.avakit
     desc, spec = _find_model(state, engine_id, model_id)
-    state.models.import_zip(desc, spec.id, req.source_path, max_bytes=_upload_limit(state))
-    return _model_dict(state, desc, spec)
+    await asyncio.to_thread(
+        state.models.import_zip, desc, spec.id, req.source_path, max_bytes=_upload_limit(state)
+    )
+    return await asyncio.to_thread(_model_dict, state, desc, spec)
 
 
 @router.post("/models/{engine_id}/{model_id}/import-zip-upload")
@@ -208,7 +219,9 @@ async def import_model_pack_upload(
     limit = _upload_limit(state)
     tmp_path = await _save_upload(upload, state.tmp_dir, limit, prefix="model-pack-")
     try:
-        state.models.import_zip(desc, spec.id, str(tmp_path), max_bytes=limit)
+        await asyncio.to_thread(
+            state.models.import_zip, desc, spec.id, str(tmp_path), max_bytes=limit
+        )
     finally:
         tmp_path.unlink(missing_ok=True)
-    return _model_dict(state, desc, spec)
+    return await asyncio.to_thread(_model_dict, state, desc, spec)

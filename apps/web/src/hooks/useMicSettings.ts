@@ -3,13 +3,11 @@ import { getSettings } from '../api/settings';
 
 export interface MicSettings {
   mic_device_label: string;
-  mic_sample_rate: number;
   mic_language: string;
 }
 
 const DEFAULTS: MicSettings = {
   mic_device_label: '',
-  mic_sample_rate: 16000,
   mic_language: 'fa',
 };
 
@@ -24,7 +22,6 @@ export function useMicSettings(): MicSettings {
         const v = snap.values;
         setS({
           mic_device_label: String(v.mic_device_label ?? ''),
-          mic_sample_rate: Number(v.mic_sample_rate ?? 16000) || 16000,
           mic_language: String(v.mic_language ?? 'fa'),
         });
       })

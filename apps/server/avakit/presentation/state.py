@@ -7,6 +7,7 @@ from ..application.job_runner import (  # noqa: F401
     AppState,
     EventHub,
     artifact_accepts_target,
+    audio_target_rate,
     cancel_job,
     run_job_task,
     send_artifact_to_engine,

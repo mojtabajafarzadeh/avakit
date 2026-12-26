@@ -8,9 +8,9 @@ Known keys (all optional, defaults come from `config.Settings`):
 - `max_audio_seconds` (int)
 - `pdf_render_dpi` (int, 72..600)
 - `max_pdf_pages` (int)
-- `preview_audio_rate` (int) — rate used for streamed `audio_out` preview chunks
-- `log_level` (str)
-- `mic_*` keys are free-form browser microphone preferences stored for the UI.
+- `mic_*` keys are free-form browser microphone preferences stored for the UI
+  (`mic_device_label`, `mic_language`). The capture sample rate is negotiated with the engine
+  from its manifest, so there is no rate setting.
 
 Only the allow-listed keys are accepted; values are JSON-encoded strings.
 """
@@ -30,10 +30,7 @@ KNOWN_KEYS: dict[str, dict[str, Any]] = {
     "max_audio_seconds": {"type": "integer", "min": 1, "max": 86400},
     "pdf_render_dpi": {"type": "integer", "min": 72, "max": 600},
     "max_pdf_pages": {"type": "integer", "min": 1, "max": 2000},
-    "preview_audio_rate": {"type": "integer", "min": 8000, "max": 48000},
-    "log_level": {"type": "string"},
     "mic_device_label": {"type": "string"},
-    "mic_sample_rate": {"type": "integer", "min": 8000, "max": 48000},
     "mic_language": {"type": "string"},
     "pipelines_seeded": {"type": "boolean"},
 }
@@ -47,10 +44,7 @@ def defaults() -> dict[str, Any]:
         "max_audio_seconds": 1800,
         "pdf_render_dpi": 200,
         "max_pdf_pages": 200,
-        "preview_audio_rate": 16000,
-        "log_level": "info",
         "mic_device_label": "",
-        "mic_sample_rate": 16000,
         "mic_language": "fa",
         "pipelines_seeded": False,
     }

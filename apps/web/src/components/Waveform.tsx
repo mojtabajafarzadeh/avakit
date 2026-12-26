@@ -7,6 +7,8 @@ export interface WaveformProps {
   color?: string;
   label?: string;
   loading?: boolean;
+  /** Sample rate of `samples`; shown as a duration when known. */
+  rate?: number;
 }
 
 export default function Waveform({
@@ -15,6 +17,7 @@ export default function Waveform({
   color = '#0ea5e9',
   label,
   loading,
+  rate,
 }: WaveformProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -68,7 +71,7 @@ export default function Waveform({
           {samples && (
             <span dir="ltr">
               {samples.length.toLocaleString('en-US')} samples
-              {samples.length > 0 ? ` · ${(samples.length / 16000).toFixed(2)} s @16k` : ''}
+              {samples.length > 0 && rate ? ` · ${(samples.length / rate).toFixed(2)} s` : ''}
             </span>
           )}
         </div>

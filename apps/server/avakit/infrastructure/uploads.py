@@ -7,6 +7,7 @@ and only kept for the extension and display.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -22,6 +23,7 @@ from ..domain.errors import DomainError, ErrorCode
 UPLOAD_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._\-\u0600-\u06FF]+")
 CHUNK = 256 * 1024
+META_NAME = ".meta.json"
 
 
 @dataclass
@@ -92,6 +94,10 @@ class UploadStore:
             if total == 0:
                 raise DomainError(ErrorCode.INVALID_INPUT, "uploaded file is empty")
             os.replace(tmp_name, target)
+            (d / META_NAME).write_text(
+                json.dumps({"name": display, "content_type": content_type}, ensure_ascii=False),
+                encoding="utf-8",
+            )
         except BaseException:
             shutil.rmtree(d, ignore_errors=True)
             raise
@@ -101,11 +107,33 @@ class UploadStore:
         d = self._dir(upload_id)
         if not d.is_dir():
             raise DomainError(ErrorCode.NOT_FOUND, f"upload `{upload_id}` not found")
-        files = [p for p in d.iterdir() if p.is_file() and not p.name.startswith(".")]
+        files = [
+            p
+            for p in d.iterdir()
+            if p.is_file() and not p.name.startswith(".") and p.name != META_NAME
+        ]
         if not files:
             raise DomainError(ErrorCode.NOT_FOUND, f"upload `{upload_id}` not found")
         target = files[0]
-        return Upload(upload_id, target.name, target, target.stat().st_size, None, target.stat().st_mtime)
+        meta: dict[str, Any] = {}
+        meta_path = d / META_NAME
+        if meta_path.is_file():
+            try:
+                loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    meta = loaded
+            except (OSError, json.JSONDecodeError):
+                meta = {}
+        name = str(meta.get("name") or target.name)
+        content_type = meta.get("content_type")
+        return Upload(
+            upload_id,
+            name,
+            target,
+            target.stat().st_size,
+            content_type if isinstance(content_type, str) else None,
+            target.stat().st_mtime,
+        )
 
     def delete(self, upload_id: str) -> None:
         d = self._dir(upload_id)

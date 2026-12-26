@@ -14,7 +14,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from ..domain.errors import DomainError
 from ..domain.protocol import PROTOCOL_VERSION
 from .security import token_valid
-from .state import AppState, cancel_job, start_job
+from .state import AppState, audio_target_rate, cancel_job, start_job
 
 log = logging.getLogger("avakit.ws")
 
@@ -22,8 +22,8 @@ router = APIRouter()
 
 # Maximum binary PCM frame accepted from the browser microphone (1 second of f32 @ 48 kHz).
 MAX_MIC_FRAME_BYTES = 48000 * 4
-# Maximum total PCM per live job (~30 minutes at 16 kHz f32).
-MAX_MIC_TOTAL_BYTES = 16000 * 60 * 30 * 4
+# Maximum live audio per mic job (~30 minutes at the negotiated rate).
+MAX_MIC_SECONDS = 60 * 30
 
 
 @router.websocket("/ws")
@@ -100,11 +100,19 @@ async def ws_mic(ws: WebSocket):
             return
         engine_id = str(cfg.get("engine_id") or "")
         params = cfg.get("params") or {}
-        rate = cfg.get("rate") or 16000
-        if not isinstance(rate, int) or not (8000 <= rate <= 48000):
-            rate = 16000
         if not isinstance(params, dict):
             params = {}
+        try:
+            descriptor = state.engines.get(engine_id)
+        except DomainError as e:
+            await ws.send_json({"event": "mic://error", "code": e.code, "message": e.message})
+            await ws.close(code=4400)
+            return
+        # The engine reads PCM at the rate declared in its manifest; negotiate that rate with the
+        # browser (which resamples on capture). A client-chosen rate would be mislabeled in the
+        # `audio_in` frames and corrupt transcription/denoising.
+        rate = audio_target_rate(descriptor)
+        max_bytes = MAX_MIC_SECONDS * rate * 4
         try:
             job = start_job(
                 state,
@@ -170,7 +178,7 @@ async def ws_mic(ws: WebSocket):
                         )
                         continue
                     total_bytes += len(data)
-                    if total_bytes > MAX_MIC_TOTAL_BYTES:
+                    if total_bytes > max_bytes:
                         await ws.send_json(
                             {"event": "mic://error", "code": "resource_exhausted", "message": "live audio exceeds the limit"}
                         )

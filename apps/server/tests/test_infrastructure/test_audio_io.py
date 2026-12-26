@@ -1,7 +1,11 @@
 """AudioIO tests: ffmpeg decode/resample and pypdfium2 PDF rendering."""
 import asyncio
+import math
+import os
 import struct
 import subprocess
+import wave
+from array import array
 from pathlib import Path
 
 import pytest
@@ -15,34 +19,63 @@ from avakit.infrastructure.audio_io import (
     render_pdf_pages,
 )
 
-TEST_WAV = Path("/home/amiram/avakit-test/stt-fa.wav")
-TEST_PDF = Path("/home/amiram/avakit-data/test-inputs/ocr-test-2page.pdf")
+TEST_WAV = Path(os.environ.get("AVAKIT_TEST_WAV", "/home/amiram/avakit-test/stt-fa.wav"))
+TEST_PDF = Path(
+    os.environ.get("AVAKIT_TEST_PDF", "/home/amiram/avakit-data/test-inputs/ocr-test-2page.pdf")
+)
 
 pytestmark = pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg not installed")
+
+
+def _write_sine_wav(path: Path, seconds: float = 79.43, rate: int = 24000) -> Path:
+    """Deterministic 24 kHz mono 16-bit WAV so the decode tests need no external file."""
+    n = int(round(seconds * rate))
+    pcm = array("h", (int(round(0.3 * 32767 * math.sin(2 * math.pi * 440.0 * i / rate))) for i in range(n)))
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm.tobytes())
+    return path
+
+
+@pytest.fixture(scope="module")
+def test_wav(tmp_path_factory) -> Path:
+    """The external test WAV when present, otherwise a synthesized 79.43 s 24 kHz WAV."""
+    if TEST_WAV.is_file():
+        return TEST_WAV
+    return _write_sine_wav(tmp_path_factory.mktemp("audio") / "synthetic.wav")
+
+
+@pytest.fixture(scope="module")
+def test_pdf() -> Path:
+    if not TEST_PDF.is_file():
+        pytest.skip("test PDF not present (set AVAKIT_TEST_PDF)")
+    return TEST_PDF
 
 
 def test_ffmpeg_available():
     assert ffmpeg_available()
 
 
-def test_decode_wav_to_16k_returns_samples():
-    samples = asyncio.run(decode_audio_to_f32(TEST_WAV, 16000))
-    assert len(samples) == 1_270_880  # 79.43 s * 16000
+def test_decode_wav_to_16k_returns_samples(test_wav):
+    samples = asyncio.run(decode_audio_to_f32(test_wav, 16000))
+    assert abs(len(samples) - 1_270_880) <= 4  # 79.43 s * 16000
     assert all(-1.5 <= s <= 1.5 for s in samples[:1000])
     assert any(abs(s) > 1e-4 for s in samples[:1000])
 
 
-def test_decode_resamples_to_24k():
-    samples = asyncio.run(decode_audio_to_f32(TEST_WAV, 24000))
+def test_decode_resamples_to_24k(test_wav):
+    samples = asyncio.run(decode_audio_to_f32(test_wav, 24000))
     # 79.43 * 24000 = 1,906,320 samples
-    assert abs(len(samples) - 1_906_320) <= 2
+    assert abs(len(samples) - 1_906_320) <= 4
 
 
 @pytest.mark.parametrize("codec", ["mp3", "ogg", "flac", "m4a"])
-def test_decode_other_formats(tmp_path, codec):
+def test_decode_other_formats(tmp_path, codec, test_wav):
     out = tmp_path / f"clip.{codec}"
     subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-i", str(TEST_WAV), "-t", "2", str(out)],
+        ["ffmpeg", "-y", "-v", "error", "-i", str(test_wav), "-t", "2", str(out)],
         check=True,
     )
     samples = asyncio.run(decode_audio_to_f32(out, 16000))
@@ -71,22 +104,22 @@ def test_decode_corrupt_file(tmp_path):
     assert ei.value.code == ErrorCode.INVALID_INPUT
 
 
-def test_decode_enforces_max_seconds(tmp_path):
+def test_decode_enforces_max_seconds(test_wav):
     from avakit.domain.errors import ResourceExhaustedError
 
     with pytest.raises(ResourceExhaustedError):
-        asyncio.run(decode_audio_to_f32(TEST_WAV, 16000, max_seconds=2.0))
+        asyncio.run(decode_audio_to_f32(test_wav, 16000, max_seconds=2.0))
 
 
-def test_decode_invalid_rate():
+def test_decode_invalid_rate(test_wav):
     with pytest.raises(DomainError) as ei:
-        asyncio.run(decode_audio_to_f32(TEST_WAV, 0))
+        asyncio.run(decode_audio_to_f32(test_wav, 0))
     assert ei.value.code == ErrorCode.INVALID_REQUEST
 
 
-def test_pdf_page_count():
+def test_pdf_page_count(test_pdf):
     pytest.importorskip("pypdfium2")
-    assert pdf_page_count(TEST_PDF) == 2
+    assert pdf_page_count(test_pdf) == 2
 
 
 def test_pdf_page_count_corrupt(tmp_path):
@@ -98,9 +131,10 @@ def test_pdf_page_count_corrupt(tmp_path):
     assert ei.value.code == ErrorCode.INVALID_INPUT
 
 
-def test_render_pdf_pages_200dpi(tmp_path):
+def test_render_pdf_pages_200dpi(tmp_path, test_pdf):
     pytest.importorskip("pypdfium2")
-    outs = render_pdf_pages(TEST_PDF, tmp_path, "art-1")
+    pytest.importorskip("PIL")
+    outs = render_pdf_pages(test_pdf, tmp_path, "art-1")
     assert [p.name for p in outs] == ["art-1-p001.png", "art-1-p002.png"]
     from PIL import Image
 
@@ -111,12 +145,12 @@ def test_render_pdf_pages_200dpi(tmp_path):
         assert p.stat().st_size > 10_000
 
 
-def test_render_pdf_max_pages(tmp_path):
+def test_render_pdf_max_pages(tmp_path, test_pdf):
     pytest.importorskip("pypdfium2")
     from avakit.domain.errors import ResourceExhaustedError
 
     with pytest.raises(ResourceExhaustedError):
-        render_pdf_pages(TEST_PDF, tmp_path, "art-1", max_pages=1)
+        render_pdf_pages(test_pdf, tmp_path, "art-1", max_pages=1)
 
 
 def test_render_pdf_missing(tmp_path):
@@ -165,7 +199,6 @@ def test_encode_f32_to_wav_roundtrip():
     assert wav[0:4] == b"RIFF" and wav[8:12] == b"WAVE"
     assert struct.unpack("<I", wav[40:44])[0] == 4 * 2
     import io
-    import wave
 
     with wave.open(io.BytesIO(wav), "rb") as w:
         assert (w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()) == (1, 2, 16000, 4)

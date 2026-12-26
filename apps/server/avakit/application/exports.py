@@ -8,9 +8,7 @@
 """
 from __future__ import annotations
 
-import io
 import json
-import wave
 from typing import Any
 
 from ..domain.errors import DomainError, ErrorCode
@@ -87,18 +85,7 @@ def export_result(result: dict[str, Any] | None, fmt: str) -> tuple[str, str]:
 
 
 def wav_bytes_from_f32(samples: list[float], rate: int, channels: int = 1) -> bytes:
-    """Encode mono f32 samples as 16-bit PCM WAV bytes (stdlib `wave`)."""
-    if rate <= 0:
-        raise DomainError(ErrorCode.INVALID_REQUEST, f"invalid sample rate: {rate}")
-    clipped = [
-        32767 if x >= 1.0 else (-32768 if x <= -1.0 else int(round(x * 32767)))
-        for x in samples
-    ]
-    buf = io.BytesIO()
-    w = wave.open(buf, "wb")
-    w.setnchannels(channels)
-    w.setsampwidth(2)
-    w.setframerate(rate)
-    w.writeframes(b"".join(int(v).to_bytes(2, "little", signed=True) for v in clipped))
-    w.close()
-    return buf.getvalue()
+    """Encode mono f32 samples as 16-bit PCM WAV bytes (same encoder as job artifacts)."""
+    from ..infrastructure.audio_io import encode_f32_to_wav
+
+    return encode_f32_to_wav(samples, rate, channels)

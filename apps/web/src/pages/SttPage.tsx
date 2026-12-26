@@ -121,14 +121,15 @@ export default function SttPage() {
     setMicJob(null);
     setEdited(null);
     const p: Record<string, unknown> = cleanParams(params);
-    if (sel.engine.params.language && p.language === undefined && micSettings.mic_language) {
+    // The microphone language preference from /settings applies to engines that declare a
+    // `language` parameter. The capture rate is negotiated with the engine by the host.
+    if (sel.engine.params.language && micSettings.mic_language) {
       p.language = micSettings.mic_language;
     }
     await mic.start({
       engine_id: sel.engine.id,
       model_id: sel.engine.models.length > 0 ? sel.modelId : null,
       params: p,
-      rate: micSettings.mic_sample_rate,
       deviceLabel: micSettings.mic_device_label,
     });
   }
