@@ -2,6 +2,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { clearToken, getToken, saveToken } from '../api/client';
 import { isEventBusConnected, resetEventBus, subscribeConnection } from '../api/eventBus';
+import { useTheme } from '../hooks/useTheme';
 
 export const NAV_ITEMS = [
   { path: '/', label: 'خانه' },
@@ -15,6 +16,45 @@ export const NAV_ITEMS = [
   { path: '/settings', label: 'تنظیمات' },
   { path: '/notices', label: 'لایسنس‌ها' },
 ] as const;
+
+function SunIcon({ visible }: { visible: boolean }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={`absolute inset-0 m-auto h-4 w-4 transition-all duration-300 ease-out ${
+        visible ? 'rotate-0 scale-100 opacity-100' : '-rotate-90 scale-0 opacity-0'
+      }`}
+    >
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+    </svg>
+  );
+}
+
+function MoonIcon({ visible }: { visible: boolean }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={`absolute inset-0 m-auto h-4 w-4 transition-all duration-300 ease-out ${
+        visible ? 'rotate-0 scale-100 opacity-100' : 'rotate-90 scale-0 opacity-0'
+      }`}
+    >
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
+    </svg>
+  );
+}
 
 function TokenDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [value, setValue] = useState('');
@@ -90,6 +130,7 @@ export interface LayoutProps {
 export default function Layout({ title, subtitle, currentPath, children }: LayoutProps) {
   const [connected, setConnected] = useState(() => isEventBusConnected());
   const [tokenOpen, setTokenOpen] = useState(false);
+  const [theme, toggleTheme] = useTheme();
   const hasToken = !!getToken();
 
   useEffect(() => {
@@ -123,6 +164,16 @@ export default function Layout({ title, subtitle, currentPath, children }: Layou
               }`}
             >
               {hasToken ? 'تغییر توکن' : 'ورود توکن'}
+            </button>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'تغییر به حالت روشن' : 'تغییر به حالت تاریک'}
+              title={theme === 'dark' ? 'حالت روشن' : 'حالت تاریک'}
+              className="relative inline-flex h-7 w-7 items-center justify-center rounded-full border border-slate-300 text-slate-700 transition-all duration-200 hover:border-slate-500 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500 active:scale-90"
+            >
+              <SunIcon visible={theme === 'light'} />
+              <MoonIcon visible={theme === 'dark'} />
             </button>
           </span>
         </div>

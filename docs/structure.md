@@ -230,7 +230,8 @@ multi_text/
 ### UI (`apps/web`)
 - فقط React + TypeScript + Tailwind؛ بدون منطق inference.
 - `audio/mic.ts` ضبط با `getUserMedia` روی `localhost` (Secure Context) و ارسال PCM f32 با WebSocket.
-- `components/ParamForm.tsx` فرم را از `manifest.params` می‌سازد؛ `components/SendToMenu.tsx` از `Router` می‌گیرد.
+- `components/ParamForm.tsx` فرم را از `manifest.params` می‌سازد (پارامترهای `advanced` در بخش بازشونده «تنظیمات بیشتر»)؛ `components/SendToMenu.tsx` از `Router` می‌گیرد.
+- تم روشن/تاریک: `hooks/useTheme.ts` (ذخیره در `localStorage`، پیش‌فرض از `prefers-color-scheme`، دنبال‌کردن تغییر تم سیستم تا انتخاب دستی)، اسکریپت اعمال پیش از رندر در `index.html`، متغیرها و بازنویسی پالت در `index.css` و دکمهٔ تغییر تم در هدر `components/Layout.tsx`؛ تغییر تم با کلاس موقت `theme-transition` و ترنزیشن نرم رنگ‌ها انجام می‌شود.
 
 ### Crates مشترک
 - **`engine-protocol`**: منبع واحد typeها و framing. هر دو host (از طریق Python) و sidecarها از این crate استفاده می‌کنند. host پایتون هم پیاده‌سازی framing معادل در `infrastructure/protocol_client.py` دارد که با تست roundtrip این crate تطبیق داده می‌شود.

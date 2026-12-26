@@ -29,12 +29,149 @@
   font-display: swap;
 }
 
+/* ---- Themes: light (default) and dark (`html.dark`) ----
+ * The UI uses Tailwind palette utilities throughout. In dark mode the palette variables are
+ * remapped (unlayered, so they win over Tailwind's theme layer) instead of duplicating a
+ * `dark:` class on every element: light shades become dark surfaces/borders, dark text shades
+ * become light text, and colored tints become dark tints with light text.
+ */
+:root {
+  color-scheme: light;
+  --app-bg: #f8fafc;
+  --app-fg: #0f172a;
+  --wave-bg: #f8fafc;
+  --wave-line: #e2e8f0;
+}
+
+.dark {
+  color-scheme: dark;
+  --app-bg: #020617;
+  --app-fg: #e2e8f0;
+  --wave-bg: #0f172a;
+  --wave-line: #334155;
+
+  /* slate scale */
+  --color-slate-50: #172033;
+  --color-slate-100: #1e293b;
+  --color-slate-200: #273449;
+  --color-slate-300: #3b4a60;
+  --color-slate-400: #64748b;
+  --color-slate-500: #94a3b8;
+  --color-slate-600: #b6c2d3;
+  --color-slate-700: #cbd5e1;
+  --color-slate-800: #e2e8f0;
+
+  /* red */
+  --color-red-50: #2b1517;
+  --color-red-100: #3b1a1d;
+  --color-red-200: #4c2226;
+  --color-red-300: #991b1b;
+  --color-red-700: #fca5a5;
+  --color-red-800: #fecaca;
+  --color-red-900: #fee2e2;
+
+  /* amber */
+  --color-amber-50: #2a2113;
+  --color-amber-100: #3a2c14;
+  --color-amber-200: #4a3818;
+  --color-amber-300: #7c5a1e;
+  --color-amber-400: #b45309;
+  --color-amber-700: #fbbf24;
+  --color-amber-800: #fcd34d;
+  --color-amber-900: #fde68a;
+
+  /* emerald */
+  --color-emerald-50: #0f2a22;
+  --color-emerald-100: #12332a;
+  --color-emerald-200: #155e42;
+  --color-emerald-300: #166534;
+  --color-emerald-700: #6ee7b7;
+  --color-emerald-800: #a7f3d0;
+  --color-emerald-900: #d1fae5;
+
+  /* sky */
+  --color-sky-50: #102535;
+  --color-sky-100: #133047;
+  --color-sky-200: #1e4a6b;
+  --color-sky-300: #0369a1;
+  --color-sky-800: #bae6fd;
+  --color-sky-900: #e0f2fe;
+
+  /* blue / violet / rose accents */
+  --color-blue-700: #93c5fd;
+  --color-violet-100: #2a2048;
+  --color-violet-800: #ddd6fe;
+  --color-rose-100: #3b1a2c;
+  --color-rose-800: #fecdd3;
+}
+
 html, body, #root {
   height: 100%;
 }
 body {
   font-family: "Vazirmatn", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
   margin: 0;
-  background: #f8fafc;
-  color: #0f172a;
+  background: var(--app-bg);
+  color: var(--app-fg);
+}
+
+/* Smooth theme switch: `useTheme` keeps this class on <html> for the color transition only. */
+html.theme-transition,
+html.theme-transition *,
+html.theme-transition *::before,
+html.theme-transition *::after {
+  transition:
+    background-color 320ms ease,
+    border-color 320ms ease,
+    color 320ms ease,
+    fill 320ms ease,
+    stroke 320ms ease,
+    box-shadow 320ms ease,
+    outline-color 320ms ease,
+    opacity 320ms ease,
+    transform 320ms ease !important;
+  transition-delay: 0s !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  html.theme-transition,
+  html.theme-transition *,
+  html.theme-transition *::before,
+  html.theme-transition *::after {
+    transition: none !important;
+  }
+}
+
+/* Shared tokens whose light-mode role differs from their dark-mode role. */
+.dark .bg-white { background-color: #0f172a; }
+.dark .bg-white\/70 { background-color: rgb(15 23 42 / 0.7); }
+.dark .bg-slate-800 { background-color: #334155; }
+.dark .hover\:bg-slate-700:hover { background-color: #475569; }
+.dark .bg-slate-900 { background-color: #020617; }
+.dark .bg-slate-900\/40 { background-color: rgb(2 6 23 / 0.72); }
+.dark .text-slate-900 { color: #f8fafc; }
+.dark .text-slate-100 { color: #e2e8f0; }
+.dark .border-slate-800 { border-color: #94a3b8; }
+.dark .ring-slate-800 { --tw-ring-color: #94a3b8; }
+
+/* Form controls keep the dark field surface even when no background utility is set.
+ * Kept in `@layer base` so utility classes (e.g. `bg-white`, `disabled:bg-slate-100`)
+ * can still take precedence. */
+@layer base {
+  .dark input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  .dark textarea,
+  .dark select {
+    background-color: #0f172a;
+    color: inherit;
+  }
+  .dark input::placeholder,
+  .dark textarea::placeholder {
+    color: #64748b;
+  }
+  .dark select option {
+    background-color: #0f172a;
+    color: #e2e8f0;
+  }
+}
+.dark ::selection {
+  background-color: #334155;
 }

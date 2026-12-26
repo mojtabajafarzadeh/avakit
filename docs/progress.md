@@ -747,3 +747,26 @@ exit=1
 - نام چهار دسته در `apps/web/src/lib/format.ts` (`KIND_LABELS`) به‌صورت ثابت: «صدا به متن» (`stt`)، «متن به صدا» (`tts`)، «نویز کنسلینگ» (`denoise`) و «تصویر به متن» (`ocr`). همین نام‌ها در ناوبری (`Layout.tsx`)، عنوان صفحه‌ها، `NoEngineNotice` صفحه‌های STT/TTS/Denoise/OCR، جدول و کارت‌های صفحه اصلی، انتخابگر بخش/هسته در فرم افزودن مدل و سرتیتر دسته‌ها در `/models` استفاده می‌شوند.
 - صفحه `/models` همیشه هر چهار دسته را به همین ترتیب نشان می‌دهد (حتی اگر در دسته‌ای مدلی ثبت نشده باشد، پیام «مدلی در این دسته ثبت نشده است» نمایش داده می‌شود) و داخل هر دسته زیرگروه‌های نوع استفاده (تجاری/غیرتجاری/نامشخص) قرار دارند.
 - تست/اجرا: همچنان بدون شل؛ `npm run lint && npm run build` و `pytest` در این محیط اجرا نشده‌اند.
+
+---
+
+## پارامترهای کامل هسته‌ها و بخش «تنظیمات بیشتر»
+
+- **اسکیمای پارامتر:** `crates/engine-protocol/src/manifest.rs` (`EngineParam`) فیلدهای اختیاری `label`، `advanced` (پیش‌فرض `false`) و `choices_from` (`ParamChoicesFrom`) گرفت؛ `apps/web/src/types/api.ts` (`ParamSchema`) هم به‌روز شد. تست‌های `parses_param_label_and_advanced` و `parses_param_choices_from` در `crates/engine-protocol/tests/manifest_tests.rs`.
+- **UI:** `apps/web/src/components/ParamForm.tsx` پارامترهای `advanced` را داخل `<details>` با عنوان «تنظیمات بیشتر» (به‌همراه شمارش) نشان می‌دهد، `description` را به‌عنوان راهنمای زیر هر فیلد نمایش می‌دهد و `paramLabel` ابتدا `schema.label` را ترجیح می‌دهد؛ `apps/web/src/lib/params.ts` برچسب‌های جایگزین پارامترهای جدید را دارد. پارامتر `voice` pokka با `choices_from` فهرست صداهای موجود در مدل انتخاب‌شده را از نام فایل‌های مدل (`voices/presets/*.safetensors`) به‌صورت چیپ/`datalist` نشان می‌دهد (صفحه‌های STT/TTS/Denoise/OCR نام فایل‌های مدل را به `ParamForm` می‌دهند).
+- **pokka (TTS):** همه فیلدهای `GenParams` به هسته و manifest اضافه شدند: `language`، `voice` (شناسه presets یا کد زبان؛ پیش‌فرض `fa`)، `voice_variety`، `voice_clone`/`voice_consent`، `normalize`، `temp`، `seed` و پارامترهای تخصصی `threads`، `q8_flow` (کوانتایز flow در `load`)، `eos_threshold`، `steps_after_eos`، `min_steps_before_eos`، `max_steps`، `chunk_frames` با اعتبارسنجی بازه در `engines/pokka/src/main.rs`؛ `q8_flow` و `voice_variety` در `meta` نتیجه هم می‌آیند.
+- **tinyasr (STT):** `decode_rtf` (پیش‌فرض 0.1، بازه 0.01..1.0) به `Options` هسته و manifest اضافه شد؛ `threads` و `decode_rtf` در «تنظیمات بیشتر».
+- **dpdfnet (Denoise):** برچسب/توضیح فارسی برای `mode`، `attenuation_limit_db` و `threads` (تخصصی).
+- **bina (OCR):** پارامتر `parallel` (اجرای موازی دو مسیر تشخیصگر، پیش‌فرض true با fallback متغیر محیطی `BINA_SEQUENTIAL`) به هسته و manifest اضافه شد؛ `threads`، `parallel` و `reader` در «تنظیمات بیشتر».
+- **مستندات:** `docs/add-engine.md`، `docs/architecture.md` و `docs/structure.md` برای فیلدهای `label`/`description`/`advanced` به‌روزرسانی شدند.
+- **اجرانشده:** همچنان بدون شل؛ `cargo fmt --check`، `cargo clippy --workspace -- -D warnings`، `cargo test --workspace`، `python3 -m pytest` و `cd apps/web && npm run lint && npm run build` در این محیط اجرا نشده‌اند.
+
+---
+
+## دارک مود و لایت مود با انیمیشن نرم
+
+- **وضعیت تم:** `apps/web/src/hooks/useTheme.ts` تم را با `localStorage` (`avakit-theme`) ذخیره می‌کند، پیش‌فرض را از `prefers-color-scheme` می‌گیرد و تا وقتی کاربر انتخاب نکرده تغییر تم سیستم را دنبال می‌کند. اسکریپت کوچک در `apps/web/index.html` کلاس `dark` را پیش از اولین رندر اعمال می‌کند تا پرش رنگ دیده نشود.
+- **پالت:** در `apps/web/src/index.css` متغیرهای پالت Tailwind در `.dark` بازنویسی شده‌اند (سطوح تیره، متن روشن، تینت‌های رنگی تیره) به‌همراه چند قاعدهٔ خاص برای `bg-white`، `bg-white/70`، `bg-slate-800`، `hover:bg-slate-700`، `bg-slate-900`، `text-slate-900`، `text-slate-100`، `border-slate-800`/`ring-slate-800` و کنترل‌های فرم؛ بنابراین همهٔ صفحه‌ها و کامپوننت‌ها بدون تکرار `dark:` پوشش داده می‌شوند و `color-scheme` کنترل‌های بومی هم تیره می‌شود.
+- **انیمیشن:** هنگام تغییر تم، کلاس موقت `theme-transition` حدود ۳۶۰ms روی `<html>` قرار می‌گیرد و رنگ پس‌زمینه/متن/حاشیه/سایه‌ها با transition نرم عوض می‌شوند؛ `prefers-reduced-motion` رعایت می‌شود. دکمهٔ تغییر تم در هدر `apps/web/src/components/Layout.tsx` با آیکون خورشید/ماه و چرخش و محوشدن نرم است.
+- **Waveform:** رنگ‌های canvas از متغیرهای CSS تم (`--wave-bg` و `--wave-line`) خوانده می‌شوند و با تغییر تم دوباره رسم می‌شود.
+- **اجرانشده:** همچنان بدون شل؛ `cd apps/web && npm run lint && npm run build` و سایر دستورهای تأیید در این محیط اجرا نشده‌اند.
