@@ -247,6 +247,27 @@ def test_shutdown_all_kills_children(tmp_path, echo_descriptor):
     asyncio.run(go())
 
 
+def test_kill_terminates_engine_process(tmp_path, echo_descriptor):
+    """Regression: `_close` used to set `ep.closed = True` before calling `_kill_group`, which
+    returned early on `ep.closed`, so `Supervisor.kill()` never killed the process."""
+
+    async def go():
+        sup = Supervisor(log_dir=tmp_path / "logs")
+        ep = await sup.load(echo_descriptor, "echo", "/tmp")
+        pid = ep.proc.pid
+        assert ep.proc.returncode is None
+        await sup.kill("echo")
+        assert "echo" not in sup._processes
+        deadline = time.monotonic() + 5
+        while ep.proc.returncode is None and time.monotonic() < deadline:
+            await asyncio.sleep(0.02)
+        assert ep.proc.returncode is not None
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    asyncio.run(go())
+
+
 def test_audio_longer_than_8mb_payload_is_chunked(sup, echo_descriptor):
     """A file longer than ~131 s (one f32 frame > MAX_PAYLOAD_BYTES) must still run to `done`."""
     n = 2_300_000  # 9.2 MB as a single f32 frame

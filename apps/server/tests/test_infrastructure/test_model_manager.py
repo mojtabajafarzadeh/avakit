@@ -3,8 +3,9 @@ local import, .gz handling with uncompressed_sha256/size, path safety, persisten
 import asyncio
 import gzip
 import hashlib
-import http.server
+import http.server as _http_server
 import threading
+import time
 from pathlib import Path
 
 import httpx
@@ -43,7 +44,7 @@ def _descriptor(files: list[dict], model_id: str = "m1", engine_id: str = "eng1"
     return EngineDescriptor(manifest=manifest, engine_dir=Path("/tmp/eng1"))
 
 
-class _RangeServer:
+class _RangeHTTPServer:
     """Tiny HTTP server with Range support and request logging."""
 
     def __init__(self, blobs: dict[str, bytes], ignore_range: bool = False):
@@ -52,7 +53,7 @@ class _RangeServer:
         self.requests: list[dict] = []
         outer = self
 
-        class Handler(http.server.BaseHTTPRequestHandler):
+        class Handler(_http_server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
             def log_message(self, *args):  # noqa: D401 - silence
@@ -89,7 +90,7 @@ class _RangeServer:
                 self.end_headers()
                 self.wfile.write(body)
 
-        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.httpd = _http_server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
 
@@ -228,7 +229,7 @@ def test_status_corrupt_file_detected(tmp_path, mgr):
 
 def test_download_new_file(mgr):
     data = b"A" * 5000
-    with _RangeServer({"m.bin": data}) as srv:
+    with _RangeHTTPServer({"m.bin": data}) as srv:
         desc = _descriptor(
             [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
         )
@@ -244,7 +245,7 @@ def test_download_resumes_from_part(mgr):
     part = mgr.file_path("eng1", "m1", "m.bin")
     part.parent.mkdir(parents=True, exist_ok=True)
     (part.parent / "m.bin.part").write_bytes(data[:4000])
-    with _RangeServer({"m.bin": data}) as srv:
+    with _RangeHTTPServer({"m.bin": data}) as srv:
         desc = _descriptor(
             [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
         )
@@ -260,7 +261,7 @@ def test_download_server_ignores_range_restarts(mgr):
     target = mgr.file_path("eng1", "m1", "m.bin")
     target.parent.mkdir(parents=True, exist_ok=True)
     (target.parent / "m.bin.part").write_bytes(data[:1000])
-    with _RangeServer({"m.bin": data}, ignore_range=True) as srv:
+    with _RangeHTTPServer({"m.bin": data}, ignore_range=True) as srv:
         desc = _descriptor(
             [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
         )
@@ -271,7 +272,7 @@ def test_download_server_ignores_range_restarts(mgr):
 
 def test_download_truncated_transfer_keeps_part_then_resumes(mgr):
     data = b"D" * 8000
-    with _RangeServer({"m.bin": data[:5000]}) as srv:  # server sends a short file
+    with _RangeHTTPServer({"m.bin": data[:5000]}) as srv:  # server sends a short file
         desc = _descriptor(
             [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
         )
@@ -283,7 +284,7 @@ def test_download_truncated_transfer_keeps_part_then_resumes(mgr):
         assert part.is_file() and part.stat().st_size == 5000
         assert mgr.get_state("eng1", "m1")["state"] == "error"
         assert "size" in (mgr.get_state("eng1", "m1")["error"] or "")
-    with _RangeServer({"m.bin": data}) as srv2:
+    with _RangeHTTPServer({"m.bin": data}) as srv2:
         desc = _descriptor(
             [{"name": "m.bin", "url": f"{srv2.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
         )
@@ -296,7 +297,7 @@ def test_download_truncated_transfer_keeps_part_then_resumes(mgr):
 def test_download_hash_mismatch_deletes_complete_part(mgr):
     data = b"E" * 4000
     wrong = b"F" * 4000
-    with _RangeServer({"m.bin": wrong}) as srv:
+    with _RangeHTTPServer({"m.bin": wrong}) as srv:
         desc = _descriptor(
             [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
         )
@@ -310,7 +311,7 @@ def test_download_hash_mismatch_deletes_complete_part(mgr):
 
 
 def test_download_404_model_not_found(mgr):
-    with _RangeServer({}) as srv:
+    with _RangeHTTPServer({}) as srv:
         desc = _descriptor(
             [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(b""), "size": 0}]
         )
@@ -331,7 +332,7 @@ def test_download_skips_already_valid_file(mgr):
     target = mgr.file_path("eng1", "m1", "m.bin")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
-    with _RangeServer({"m.bin": data}) as srv:
+    with _RangeHTTPServer({"m.bin": data}) as srv:
         desc = _descriptor(
             [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
         )
@@ -345,7 +346,7 @@ def test_download_replaces_corrupt_existing_file(mgr):
     target = mgr.file_path("eng1", "m1", "m.bin")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(b"corrupt")
-    with _RangeServer({"m.bin": data}) as srv:
+    with _RangeHTTPServer({"m.bin": data}) as srv:
         desc = _descriptor(
             [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
         )
@@ -359,7 +360,7 @@ def test_download_multi_file_with_gz_and_subdirs(mgr):
     gz = gzip.compress(raw)
     a = b"model weights"
     blobs = {"m.bin": a, "assets/en.gz": gz}
-    with _RangeServer(blobs) as srv:
+    with _RangeHTTPServer(blobs) as srv:
         desc = _descriptor(
             [
                 {"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(a), "size": len(a)},
@@ -460,7 +461,7 @@ def test_engine_without_models_has_no_model_dir(mgr, tmp_path):
 
 def test_download_rejects_concurrent_same_model(mgr):
     data = b"J" * 2000
-    with _RangeServer({"m.bin": data}) as srv:
+    with _RangeHTTPServer({"m.bin": data}) as srv:
         desc = _descriptor(
             [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
         )
@@ -480,7 +481,7 @@ def test_download_rejects_concurrent_same_model(mgr):
 def test_httpx_client_is_injected_not_created(mgr):
     """Passing a client means the manager never creates its own client (no network setup)."""
     data = b"K" * 100
-    with _RangeServer({"m.bin": data}) as srv:
+    with _RangeHTTPServer({"m.bin": data}) as srv:
         desc = _descriptor(
             [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
         )
@@ -498,7 +499,7 @@ def test_download_gz_source_for_plain_target_is_decompressed(mgr):
     uncompressed_sha256/size of the plain file -> stored file is decompressed and verified."""
     raw = b"TZF3" + b"speech-model-payload" * 50
     gz = gzip.compress(raw)
-    with _RangeServer({"en-fa.tzf.gz": gz}) as srv:
+    with _RangeHTTPServer({"en-fa.tzf.gz": gz}) as srv:
         desc = _descriptor(
             [
                 {
@@ -732,3 +733,173 @@ def test_import_zip_unknown_model(tmp_path, mgr):
     with pytest.raises(DomainError) as ei:
         mgr.import_zip(desc, "nope", str(zp))
     assert ei.value.code == ErrorCode.INVALID_MODEL
+
+
+# ---------------------------------------------------------------- progress, retry, errors
+class _DropServer:
+    """Sends `bytes_before_drop` of a file then closes the connection (simulates a dropped
+    network); subsequent requests are served normally (with Range support)."""
+
+    def __init__(self, data: bytes, drop_count: int = 1, bytes_before_drop: int | None = None):
+        self.data = data
+        self.drop_count = drop_count
+        self.bytes_before_drop = bytes_before_drop
+        self.requests: list[str | None] = []
+        outer = self
+
+        class Handler(_http_server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):  # noqa: N802
+                rng = self.headers.get("Range")
+                outer.requests.append(rng)
+                start = 0
+                if rng:
+                    start = int(rng.split("=")[1].split("-")[0])
+                body = outer.data[start:]
+                if outer.drop_count > 0:
+                    outer.drop_count -= 1
+                    n = outer.bytes_before_drop if outer.bytes_before_drop is not None else len(body) // 2
+                    self.send_response(200 if not rng else 206)
+                    if rng:
+                        self.send_header(
+                            "Content-Range", f"bytes {start}-{len(outer.data) - 1}/{len(outer.data)}"
+                        )
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    try:
+                        self.wfile.write(body[:n])
+                        self.wfile.flush()
+                    except OSError:
+                        pass
+                    self.close_connection = True
+                    return
+                self.send_response(206 if rng else 200)
+                if rng:
+                    self.send_header(
+                        "Content-Range", f"bytes {start}-{len(outer.data) - 1}/{len(outer.data)}"
+                    )
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.httpd = _http_server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.httpd.server_address[1]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+
+    @property
+    def base(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def test_download_retries_after_connection_drop_and_resumes(tmp_path, mgr):
+    data = b"R" * 200_000
+    with _DropServer(data, drop_count=1, bytes_before_drop=50_000) as srv:
+        desc = _descriptor(
+            [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
+        )
+        mgr.retry_delay = 0.01
+        st = asyncio.run(mgr.download_model(desc, "m1"))
+        assert st.complete
+        assert mgr.file_path("eng1", "m1", "m.bin").read_bytes() == data
+        # first attempt without Range, retry resumed from the .part offset
+        assert srv.requests[0] is None
+        assert any(r and r.startswith("bytes=") and int(r[6:-1]) > 0 for r in srv.requests), srv.requests
+
+
+def test_download_error_message_is_readable_after_all_attempts(tmp_path, mgr):
+    data = b"S" * 100_000
+    with _DropServer(data, drop_count=5, bytes_before_drop=1000) as srv:
+        desc = _descriptor(
+            [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
+        )
+        mgr.download_attempts = 3
+        mgr.retry_delay = 0.01
+        with pytest.raises(DomainError) as ei:
+            asyncio.run(mgr.download_model(desc, "m1"))
+        assert ei.value.code == ErrorCode.RUNTIME_ERROR
+        msg = ei.value.message
+        assert "after 3 attempts" in msg, msg
+        # the httpx exception class name is present (str(e) is empty for these exceptions)
+        assert ":" in msg.split("failed")[-1] or "Error" in msg or "Timeout" in msg, msg
+        assert msg.rstrip().endswith(("Error", "Timeout", "attempts")) or len(msg) > 40
+        # the .part stays on disk for a later resume
+        part = mgr.file_path("eng1", "m1", "m.bin").with_name("m.bin.part")
+        assert part.is_file() and part.stat().st_size > 0
+
+
+def test_describe_http_error_includes_class_name():
+    from avakit.infrastructure.model_manager import ModelManager
+
+    assert ModelManager.describe_http_error(httpx.ReadTimeout("")) == "ReadTimeout"
+    assert ModelManager.describe_http_error(httpx.ConnectTimeout("")) == "ConnectTimeout"
+    assert ModelManager.describe_http_error(httpx.ReadError("boom")) == "ReadError: boom"
+
+
+def test_download_progress_updates_during_large_file(tmp_path, mgr):
+    """While one file streams, `model_state.downloaded_bytes` is updated (throttled) so the
+    UI progress bar moves before the file completes."""
+    data = b"P" * (12 * 1024 * 1024)
+
+    class SlowHandler(_http_server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            for i in range(0, len(data), 256 * 1024):
+                self.wfile.write(data[i : i + 256 * 1024])
+                self.wfile.flush()
+                time.sleep(0.01)
+
+    httpd = _http_server.ThreadingHTTPServer(("127.0.0.1", 0), SlowHandler)
+    port = httpd.server_address[1]
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    try:
+        desc = _descriptor(
+            [{"name": "m.bin", "url": f"http://127.0.0.1:{port}/m.bin", "sha256": _sha(data), "size": len(data)}]
+        )
+        seen: list[tuple[int, bool]] = []
+
+        async def go():
+            task = asyncio.create_task(mgr.download_model(desc, "m1"))
+            while not task.done():
+                s = mgr.get_state("eng1", "m1")
+                seen.append((s["downloaded_bytes"] or 0, mgr.is_active("eng1", "m1")))
+                await asyncio.sleep(0.02)
+            return await task
+
+        st = asyncio.run(go())
+        assert st.complete
+        # at least one intermediate value strictly between 0 and total while the model was active
+        intermediate = [b for b, active in seen if active and 0 < b < len(data)]
+        assert intermediate, seen
+        # progress is monotonic
+        values = [b for b, _ in seen if b is not None]
+        assert values == sorted(values), values
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_stale_downloading_state_reported_as_idle_when_not_active(mgr):
+    mgr._set_state("eng1", "m1", "downloading", 1000, 500)
+    st = mgr.get_state("eng1", "m1")
+    assert st["state"] == "idle"
+    assert mgr.is_active("eng1", "m1") is False

@@ -385,6 +385,11 @@ export default function ModelsPage() {
     const partial = m.files.reduce((s, f) => s + f.partial_bytes, 0);
     const src = sourceBadge(m);
     const usage = usageType(m.commercial_use);
+    // While a download is active the live progress is: completed bytes recorded by the
+    // host + the current file's `.part` size (updated on every status poll).
+    const downloadedBytes = Math.min(m.total_bytes, (m.state.downloaded_bytes ?? 0) + partial);
+    const downloadPercent =
+      m.total_bytes > 0 ? Math.min(100, (downloadedBytes / m.total_bytes) * 100) : 0;
     return (
       <section key={modelKey} className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-center gap-3">
@@ -475,18 +480,12 @@ export default function ModelsPage() {
             <div className="h-2 w-full overflow-hidden rounded bg-slate-200">
               <div
                 className="h-full bg-sky-500 transition-all"
-                style={{
-                  width: `${Math.min(
-                    100,
-                    m.total_bytes > 0 && m.state.downloaded_bytes !== null
-                      ? ((m.state.downloaded_bytes ?? 0) / m.total_bytes) * 100
-                      : 0,
-                  )}%`,
-                }}
+                style={{ width: `${downloadPercent}%` }}
               />
             </div>
             <div className="mt-1 text-xs text-slate-500">
-              {formatBytes(m.state.downloaded_bytes)} از {formatBytes(m.total_bytes)}
+              {formatBytes(downloadedBytes)} از {formatBytes(m.total_bytes)} (
+              {downloadPercent.toFixed(1)}%)
             </div>
           </div>
         )}

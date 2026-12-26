@@ -128,8 +128,9 @@ def test_job_accepts_optional_audio_reference(client):
     job = _wait_job(client, r.json()["id"])
     assert job["status"] == "done", job
     assert job["text"] == "سلام"
-    # audio reference was decoded at the optional input's declared rate (24 kHz)
-    assert job["result"]["meta"]["audio_frames"] == 1
+    # audio reference was decoded at the optional input's declared rate (24 kHz) and sent in
+    # <= 100 ms frames (docs/protocol.md §3.1): 1 s @ 24 kHz = 10 x 2400 samples
+    assert job["result"]["meta"]["audio_frames"] == 10
     assert job["result"]["meta"]["audio_samples"] == 24000
 
 

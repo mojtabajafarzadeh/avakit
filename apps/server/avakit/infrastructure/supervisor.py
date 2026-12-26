@@ -160,7 +160,8 @@ class Supervisor:
         return ep
 
     def _kill_group(self, ep: EngineProcess) -> None:
-        if ep.closed or ep.proc.returncode is not None:
+        # `ep.closed` is set before `_close` calls this, so it must not be checked here.
+        if ep.proc.returncode is not None:
             return
         try:
             os.killpg(ep.proc.pid, signal.SIGKILL)
@@ -180,6 +181,13 @@ class Supervisor:
                 await asyncio.wait_for(ep.proc.wait(), timeout=2.0)
             except asyncio.TimeoutError:
                 pass
+        # Close the stdin pipe transport so it does not warn ("unclosed transport") when the
+        # event loop ends; stdout is owned by the reader and closed by the transport itself.
+        try:
+            if ep.proc.stdin is not None and not ep.proc.stdin.is_closing():
+                ep.proc.stdin.close()
+        except OSError:
+            pass
         if ep.log_file is not None:
             try:
                 ep.log_file.close()

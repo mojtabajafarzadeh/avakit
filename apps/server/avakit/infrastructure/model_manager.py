@@ -29,7 +29,7 @@ import time
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -58,6 +58,14 @@ GZIP_MAGIC = b"\x1f\x8b"
 TZF_MAGICS = (b"TZF1", b"TZF2", b"TZF3", b"TZF4", b"TZF5")
 CHUNK_SIZE = 256 * 1024
 USER_AGENT = "avakit-model-manager/0.1"
+# Live download progress (model_state.downloaded_bytes) is written at most this often, so a fast
+# local download does not hammer SQLite while the UI still sees the bar move on slow networks.
+PROGRESS_MIN_INTERVAL_S = 0.25
+PROGRESS_MIN_BYTES = 4 * 1024 * 1024
+# Transient network failures (timeouts, dropped connections) are retried this many times per
+# file, resuming from the `.part` offset with HTTP Range.
+DEFAULT_DOWNLOAD_ATTEMPTS = 3
+DEFAULT_RETRY_DELAY_S = 0.5
 ZIP_META_NAME = "model.json"
 # Model pack (zip) limits: protects against zip bombs and huge packs.
 MAX_PACK_FILES = 4096
@@ -356,6 +364,8 @@ class ModelManager:
         self.hf_endpoint = (hf_endpoint or DEFAULT_HF_ENDPOINT).rstrip("/")
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._active: set[tuple[str, str]] = set()
+        self.download_attempts = DEFAULT_DOWNLOAD_ATTEMPTS
+        self.retry_delay = DEFAULT_RETRY_DELAY_S
         # Verification cache keyed by file path: (size, mtime_ns, spec hashes/size)
         # -> (ok, digest, problem). Hashing a 150MB model on every /api/models poll or job start
         # made status checks very expensive; a file is re-hashed only when it changes.
@@ -392,6 +402,26 @@ class ModelManager:
 
     def _invalidate(self, path: Path) -> None:
         self._verify_cache.pop(str(path), None)
+
+    def _cache_verified(self, path: Path, spec: ModelFile, digest: str) -> None:
+        """Record `path` as verified in the cache (after finalize_source already checked it).
+
+        `model_status()` may run in a worker thread right after a file is finalized; without
+        this entry it would re-hash the file and could race with a concurrent invalidation.
+        """
+        try:
+            st = path.stat()
+        except OSError:
+            return
+        key = (
+            st.st_size,
+            st.st_mtime_ns,
+            spec.sha256,
+            spec.uncompressed_sha256,
+            spec.git_sha1,
+            spec.size,
+        )
+        self._verify_cache[str(path)] = (key, True, digest, None)
 
     # ---- layout ----
     def model_dir(self, engine_id: str, model_id: str) -> Path:
@@ -721,7 +751,32 @@ class ModelManager:
             ).fetchone()
         if row is None:
             return {"state": "idle", "total_bytes": None, "downloaded_bytes": None, "error": None}
-        return dict(row)
+        d = dict(row)
+        if d.get("state") in ("downloading", "queued") and (engine_id, model_id) not in self._active:
+            # The process that was downloading is gone (e.g. the server was restarted): report
+            # idle so the UI stops polling and offers to resume; the `.part` files keep progress.
+            d["state"] = "idle"
+        return d
+
+    def state_for(self, descriptor: EngineDescriptor, status: ModelStatus) -> dict[str, Any]:
+        """The `state` dict for an API response, kept consistent with the file status.
+
+        The state row is written just after the last file is finalized; a poll that runs in
+        between can see `complete` files with the row still saying `downloading` (or a stale
+        `error`). In that window report the derived state instead.
+        """
+        d = self.get_state(descriptor.id, status.model_id)
+        if status.complete and d.get("state") != "installed":
+            # All files are present and verified, so the model is installed even if the
+            # state row has not been updated yet by the downloading task.
+            d = {
+                **d,
+                "state": "installed",
+                "total_bytes": status.total_bytes,
+                "downloaded_bytes": status.total_bytes,
+                "error": None,
+            }
+        return d
 
     def is_active(self, engine_id: str, model_id: str) -> bool:
         return (engine_id, model_id) in self._active
@@ -771,7 +826,7 @@ class ModelManager:
             tmp.unlink(missing_ok=True)
             raise DomainError(ErrorCode.INVALID_MODEL, e.message) from e
         self._part_path(target).unlink(missing_ok=True)
-        self._invalidate(target)
+        self._cache_verified(target, fspec, digest)
         log.info("imported model file %s/%s/%s from %s (sha256=%s)", descriptor.id, model_id, file_name, src, digest)
         return self._file_status(descriptor.id, model_id, fspec)
 
@@ -878,7 +933,7 @@ class ModelManager:
                     tmp.unlink(missing_ok=True)
                     raise DomainError(ErrorCode.INVALID_MODEL, e.message) from e
                 self._part_path(target).unlink(missing_ok=True)
-                self._invalidate(target)
+                self._cache_verified(target, fspec, digest)
                 imported.append(f"{fspec.name} (sha256={digest})")
                 log.info(
                     "imported model file %s/%s/%s from model pack %s", descriptor.id, spec.id, fspec.name, src
@@ -1171,7 +1226,7 @@ class ModelManager:
             raise DomainError(ErrorCode.BUSY, f"model `{spec.id}` is already being downloaded")
         self._active.add(key)
         total = sum(f.size or 0 for f in files)
-        downloaded_so_far = 0
+        completed_bytes = 0
         try:
             async with self._lock(key):
                 own_client = client is None
@@ -1183,13 +1238,22 @@ class ModelManager:
                     )
                 try:
                     for fspec in files:
-                        self._set_state(descriptor.id, spec.id, "downloading", total, downloaded_so_far)
-                        await self._download_one(descriptor.id, spec.id, fspec, client)
-                        downloaded_so_far += fspec.size or 0
-                        self._set_state(descriptor.id, spec.id, "downloading", total, downloaded_so_far)
+                        base = completed_bytes
+                        on_progress = self._progress_reporter(descriptor.id, spec.id, total, base)
+                        self._set_state(descriptor.id, spec.id, "downloading", total, base)
+                        size = await self._download_one(
+                            descriptor.id, spec.id, fspec, client, on_progress=on_progress
+                        )
+                        completed_bytes += fspec.size if fspec.size is not None else size
+                        self._set_state(descriptor.id, spec.id, "downloading", total, completed_bytes)
                 except DomainError as e:
                     self._set_state(
-                        descriptor.id, spec.id, "error", total, downloaded_so_far, error=e.message
+                        descriptor.id,
+                        spec.id,
+                        "error",
+                        total,
+                        self._bytes_on_disk(descriptor.id, spec.id, files),
+                        error=e.message,
                     )
                     raise
                 finally:
@@ -1204,17 +1268,60 @@ class ModelManager:
                         spec.id,
                         "error",
                         total,
-                        downloaded_so_far,
+                        completed_bytes,
                         error=status.problem,
                     )
                 else:
                     # e.g. a single file was requested and other manifest files are missing.
                     self._set_state(
-                        descriptor.id, spec.id, "partial", total, downloaded_so_far
+                        descriptor.id, spec.id, "partial", total, completed_bytes
                     )
                 return status
         finally:
             self._active.discard(key)
+
+    def _progress_reporter(
+        self, engine_id: str, model_id: str, total: int, base_bytes: int
+    ) -> Callable[[int], None]:
+        """Throttled writer of `model_state.downloaded_bytes` while a file streams."""
+
+        last = {"bytes": base_bytes, "time": time.monotonic()}
+
+        def on_progress(file_bytes: int) -> None:
+            done = base_bytes + file_bytes
+            now = time.monotonic()
+            if done == last["bytes"]:
+                return
+            if (
+                done - last["bytes"] < PROGRESS_MIN_BYTES
+                and now - last["time"] < PROGRESS_MIN_INTERVAL_S
+            ):
+                return
+            last["bytes"] = done
+            last["time"] = now
+            self._set_state(engine_id, model_id, "downloading", total, done)
+
+        return on_progress
+
+    def _bytes_on_disk(self, engine_id: str, model_id: str, files: list[ModelFile]) -> int:
+        total = 0
+        for f in files:
+            target = self.file_path(engine_id, model_id, f.name)
+            p = target if target.is_file() else self._part_path(target)
+            try:
+                if p.is_file():
+                    total += p.stat().st_size
+            except OSError:
+                pass
+        return total
+
+    @staticmethod
+    def describe_http_error(e: httpx.HTTPError) -> str:
+        """Readable description: httpx exception classes have an empty `str()` for timeouts and
+        dropped connections (e.g. `httpx.ReadTimeout('')`), so include the class name."""
+        text = str(e).strip()
+        name = type(e).__name__
+        return f"{name}: {text}" if text else name
 
     async def _download_one(
         self,
@@ -1222,7 +1329,14 @@ class ModelManager:
         model_id: str,
         fspec: ModelFile,
         client: httpx.AsyncClient,
-    ) -> None:
+        on_progress: Callable[[int], None] | None = None,
+    ) -> int:
+        """Download one file to its `.part`, verify and move it into place.
+
+        Returns the stored file size. Transient transport errors (timeouts, dropped
+        connections) are retried up to `self.download_attempts` times, resuming from the
+        `.part` offset.
+        """
         target = self.file_path(engine_id, model_id, fspec.name)
         target.parent.mkdir(parents=True, exist_ok=True)
         # Already present and valid -> nothing to download.
@@ -1230,7 +1344,7 @@ class ModelManager:
             ok, _, _ = self._verify_cached(target, fspec)
             if ok:
                 self._part_path(target).unlink(missing_ok=True)
-                return
+                return target.stat().st_size
             target.unlink()
         if not fspec.url:
             raise DomainError(
@@ -1242,49 +1356,85 @@ class ModelManager:
                 ErrorCode.INVALID_MODEL, f"unsupported url for `{fspec.name}`: {fspec.url}"
             )
         part = self._part_path(target)
-        existing = part.stat().st_size if part.is_file() else 0
-        if fspec.size is not None and existing > fspec.size:
-            part.unlink()
-            existing = 0
-        headers: dict[str, str] = {}
-        if existing > 0:
-            headers["Range"] = f"bytes={existing}-"
-        try:
-            async with client.stream("GET", fspec.url, headers=headers) as resp:
-                if resp.status_code in (200, 206):
-                    mode = "ab"
-                    if resp.status_code == 200 and existing > 0:
-                        # Server ignored Range: restart from scratch.
-                        mode = "wb"
-                        existing = 0
-                    elif resp.status_code == 206:
-                        cr = resp.headers.get("content-range", "")
-                        # Verify the server resumes at the requested offset.
-                        m = re.match(r"bytes\s+(\d+)-", cr)
-                        if m and int(m.group(1)) != existing:
-                            raise DomainError(
-                                ErrorCode.PROTOCOL_ERROR,
-                                f"server resumed at {m.group(1)} instead of {existing}",
-                            )
-                    with open(part, mode) as f:
-                        async for chunk in resp.aiter_bytes(CHUNK_SIZE):
-                            f.write(chunk)
-                elif resp.status_code == 416 and existing > 0:
-                    # Already complete on disk: verify below.
-                    pass
-                elif resp.status_code == 404:
-                    raise DomainError(
-                        ErrorCode.MODEL_NOT_FOUND, f"file not found on server (404): {fspec.name}"
+        attempts = max(1, int(self.download_attempts))
+        for attempt in range(1, attempts + 1):
+            existing = part.stat().st_size if part.is_file() else 0
+            if fspec.size is not None and existing > fspec.size:
+                part.unlink()
+                existing = 0
+            if on_progress is not None:
+                on_progress(existing)
+            headers: dict[str, str] = {}
+            if existing > 0:
+                headers["Range"] = f"bytes={existing}-"
+            try:
+                async with client.stream("GET", fspec.url, headers=headers) as resp:
+                    if resp.status_code in (200, 206):
+                        mode = "ab"
+                        written = existing
+                        if resp.status_code == 200 and existing > 0:
+                            # Server ignored Range: restart from scratch.
+                            mode = "wb"
+                            existing = 0
+                            written = 0
+                        elif resp.status_code == 206:
+                            cr = resp.headers.get("content-range", "")
+                            # Verify the server resumes at the requested offset.
+                            m = re.match(r"bytes\s+(\d+)-", cr)
+                            if m and int(m.group(1)) != existing:
+                                raise DomainError(
+                                    ErrorCode.PROTOCOL_ERROR,
+                                    f"server resumed at {m.group(1)} instead of {existing}",
+                                )
+                        with open(part, mode) as f:
+                            # No chunk_size: yield data as it arrives so a dropped connection
+                            # keeps every byte received so far in the .part (and progress is
+                            # reported during large files).
+                            async for chunk in resp.aiter_bytes():
+                                f.write(chunk)
+                                written += len(chunk)
+                                if on_progress is not None:
+                                    on_progress(written)
+                    elif resp.status_code == 416 and existing > 0:
+                        # Already complete on disk: verify below.
+                        pass
+                    elif resp.status_code == 404:
+                        raise DomainError(
+                            ErrorCode.MODEL_NOT_FOUND, f"file not found on server (404): {fspec.name}"
+                        )
+                    else:
+                        raise DomainError(
+                            ErrorCode.RUNTIME_ERROR,
+                            f"download of `{fspec.name}` failed: HTTP {resp.status_code}",
+                        )
+                break
+            except httpx.TransportError as e:
+                desc = self.describe_http_error(e)
+                if attempt < attempts:
+                    delay = min(self.retry_delay * attempt, 5.0)
+                    log.warning(
+                        "download of %s/%s/%s interrupted (%s); retrying from %d bytes "
+                        "(attempt %d/%d) after %.1fs",
+                        engine_id,
+                        model_id,
+                        fspec.name,
+                        desc,
+                        part.stat().st_size if part.is_file() else 0,
+                        attempt + 1,
+                        attempts,
+                        delay,
                     )
-                else:
-                    raise DomainError(
-                        ErrorCode.RUNTIME_ERROR,
-                        f"download of `{fspec.name}` failed: HTTP {resp.status_code}",
-                    )
-        except httpx.HTTPError as e:
-            raise DomainError(
-                ErrorCode.RUNTIME_ERROR, f"download of `{fspec.name}` failed: {e}"
-            ) from e
+                    await asyncio.sleep(delay)
+                    continue
+                raise DomainError(
+                    ErrorCode.RUNTIME_ERROR,
+                    f"download of `{fspec.name}` failed after {attempt} attempts: {desc}",
+                ) from e
+            except httpx.HTTPError as e:
+                raise DomainError(
+                    ErrorCode.RUNTIME_ERROR,
+                    f"download of `{fspec.name}` failed: {self.describe_http_error(e)}",
+                ) from e
         try:
             digest = finalize_source(part, target, fspec)
         except DomainError:
@@ -1295,11 +1445,13 @@ class ModelManager:
             if expected is not None and part_size >= expected:
                 part.unlink(missing_ok=True)
             raise
-        self._invalidate(target)
+        self._cache_verified(target, fspec, digest)
+        final_size = target.stat().st_size if target.is_file() else 0
         log.info(
             "downloaded model file %s/%s/%s (%d bytes, sha256=%s)",
-            engine_id, model_id, fspec.name, target.stat().st_size if target.is_file() else 0, digest,
+            engine_id, model_id, fspec.name, final_size, digest,
         )
+        return final_size
 
     # ---- helpers for tests / UI ----
     def installed_dir_for(self, manifest: EngineManifest) -> dict[str, str]:
