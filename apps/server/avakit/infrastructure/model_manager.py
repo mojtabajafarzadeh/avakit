@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import hashlib
+import json
 import logging
 import os
 import re
@@ -40,15 +41,24 @@ from ..domain.engine import (
     is_safe_relative_name,
 )
 from ..domain.errors import DomainError, ErrorCode
+from .huggingface import (
+    DEFAULT_HF_ENDPOINT,
+    HfPreview,
+    default_client,
+    parse_hf_url,
+    preview as hf_preview,
+)
 
 log = logging.getLogger("avakit.models")
 
 ENGINE_ID_RE = re.compile(r"^[a-z0-9-]+$")
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+GIT_SHA1_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 GZIP_MAGIC = b"\x1f\x8b"
 TZF_MAGICS = (b"TZF1", b"TZF2", b"TZF3", b"TZF4", b"TZF5")
 CHUNK_SIZE = 256 * 1024
 USER_AGENT = "avakit-model-manager/0.1"
+ZIP_META_NAME = "model.json"
 # Model pack (zip) limits: protects against zip bombs and huge packs.
 MAX_PACK_FILES = 4096
 MAX_PACK_UNCOMPRESSED_BYTES = 16 * 1024 * 1024 * 1024  # 16 GiB
@@ -83,6 +93,9 @@ class ModelStatus:
     dir: str
     files: list[FileStatus] = field(default_factory=list)
     problem: str | None = None
+    source: str = "manifest"
+    source_url: str | None = None
+    custom: bool = False
 
     @property
     def total_bytes(self) -> int:
@@ -101,6 +114,9 @@ class ModelStatus:
             "dir": self.dir,
             "total_bytes": self.total_bytes,
             "problem": self.problem,
+            "source": self.source,
+            "source_url": self.source_url,
+            "custom": self.custom,
             "files": [
                 {
                     "name": f.name,
@@ -177,17 +193,53 @@ def _check_sha(actual: str, expected: str | None, actual_size: int, expected_siz
     return None
 
 
+def _git_blob_sha1(path: Path) -> str:
+    """Git blob sha1 (`blob <size>\\0<content>`): what Hugging Face reports as `oid` for LFS-free files."""
+    size = path.stat().st_size
+    h = hashlib.sha1()
+    h.update(f"blob {size}\0".encode("ascii"))
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(CHUNK_SIZE * 4)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _check_git_sha1(
+    path: Path,
+    expected: str | None,
+    actual_size: int,
+    expected_size: int | None,
+    prefix: str = "",
+) -> str | None:
+    if not expected:
+        return None
+    if not GIT_SHA1_RE.match(expected):
+        return f"manifest {prefix}git_sha1 is not a valid 40-hex digest: {expected!r}"
+    if expected_size is not None and actual_size != expected_size:
+        return f"{prefix}size {actual_size} != expected {expected_size}"
+    actual = _git_blob_sha1(path)
+    if actual != expected.lower():
+        return f"{prefix}git_sha1 {actual} != expected {expected.lower()}"
+    return None
+
+
 def verify_file(path: Path, spec: ModelFile) -> tuple[bool, str | None, str | None]:
     """Verify `path` as a *source* file (downloaded/imported bytes) against the manifest spec.
 
     Returns (ok, computed_sha256, problem). When the manifest declares
     `uncompressed_sha256`/`uncompressed_size`, the gzip stream is decompressed and verified as
-    well (docs/decisions/009).
+    well (docs/decisions/009). Files without `sha256` may carry `git_sha1` instead (Hugging Face
+    non-LFS files).
     """
     if not path.is_file():
         return False, None, "file missing"
     digest, size = _sha256_and_size(path)
     problem = _check_sha(digest, spec.sha256, size, spec.size)
+    if problem is None and spec.sha256 is None and spec.git_sha1:
+        problem = _check_git_sha1(path, spec.git_sha1, size, spec.size)
     if problem:
         return False, digest, problem
     if spec.uncompressed_sha256 or spec.uncompressed_size:
@@ -225,19 +277,23 @@ def verify_stored(path: Path, spec: ModelFile) -> tuple[bool, str | None, str | 
 
 
 def _verify_source(path: Path, spec: ModelFile) -> tuple[str | None, str | None, str | None]:
-    """Classify a source file: ("compressed"|"plain", digest, problem).
+    """Classify a source file: ("source"|"plain", digest, problem).
 
-    "compressed" means the file matches `sha256`/`size` (the source representation);
-    "plain" means it matches `uncompressed_sha256`/`uncompressed_size` (already decompressed).
+    "source" means the file matches the declared source representation (`sha256`/`size`, or
+    `git_sha1` when no sha256 is declared); "plain" means it matches
+    `uncompressed_sha256`/`uncompressed_size` (already decompressed).
     """
     digest, size = _sha256_and_size(path)
-    if _check_sha(digest, spec.sha256, size, spec.size) is None:
+    src_problem = _check_sha(digest, spec.sha256, size, spec.size)
+    if src_problem is None and spec.sha256 is None and spec.git_sha1:
+        src_problem = _check_git_sha1(path, spec.git_sha1, size, spec.size)
+    if src_problem is None:
         return "source", digest, None
     if (spec.uncompressed_sha256 or spec.uncompressed_size) and _check_sha(
         digest, spec.uncompressed_sha256, size, spec.uncompressed_size
     ) is None:
         return "plain", digest, None
-    problem = _check_sha(digest, spec.sha256, size, spec.size)
+    problem = src_problem
     if spec.uncompressed_sha256 or spec.uncompressed_size:
         u = _check_sha(digest, spec.uncompressed_sha256, size, spec.uncompressed_size, prefix="uncompressed ")
         problem = f"{problem}; or {u}" if problem else u
@@ -294,16 +350,23 @@ def finalize_source(part: Path, target: Path, spec: ModelFile) -> str:
 
 
 class ModelManager:
-    def __init__(self, db: Any, models_dir: Path):
+    def __init__(self, db: Any, models_dir: Path, hf_endpoint: str = DEFAULT_HF_ENDPOINT):
         self.db = db
         self.models_dir = Path(models_dir)
+        self.hf_endpoint = (hf_endpoint or DEFAULT_HF_ENDPOINT).rstrip("/")
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._active: set[tuple[str, str]] = set()
-        # Verification cache keyed by file path: (size, mtime_ns, sha256, uncompressed_sha256)
+        # Verification cache keyed by file path: (size, mtime_ns, spec hashes/size)
         # -> (ok, digest, problem). Hashing a 150MB model on every /api/models poll or job start
         # made status checks very expensive; a file is re-hashed only when it changes.
         self._verify_cache: dict[
-            str, tuple[tuple[int, int, str | None, str | None], bool, str | None, str | None]
+            str,
+            tuple[
+                tuple[int, int, str | None, str | None, str | None, int | None],
+                bool,
+                str | None,
+                str | None,
+            ],
         ] = {}
 
     def _verify_cached(self, path: Path, spec: ModelFile) -> tuple[bool, str | None, str | None]:
@@ -312,7 +375,14 @@ class ModelManager:
         except OSError:
             self._verify_cache.pop(str(path), None)
             return False, None, "file missing"
-        key = (st.st_size, st.st_mtime_ns, spec.sha256, spec.uncompressed_sha256)
+        key = (
+            st.st_size,
+            st.st_mtime_ns,
+            spec.sha256,
+            spec.uncompressed_sha256,
+            spec.git_sha1,
+            spec.size,
+        )
         cached = self._verify_cache.get(str(path))
         if cached is not None and cached[0] == key:
             return cached[1], cached[2], cached[3]
@@ -401,22 +471,169 @@ class ModelManager:
             dir=str(self.model_dir(eid, model.id)),
             files=files,
             problem=problem,
+            source=model.source,
+            source_url=model.source_url,
+            custom=model.custom,
         )
 
+    # ---- installed (custom) models: installed from Hugging Face or a zip ----
+    def registered_specs(self, engine_id: str) -> list[ModelSpec]:
+        with self.db.lock:
+            rows = self.db.conn.execute(
+                "SELECT * FROM installed_models WHERE engine_id=? ORDER BY created_at, model_id",
+                (engine_id,),
+            ).fetchall()
+        specs: list[ModelSpec] = []
+        for row in rows:
+            try:
+                raw_files = json.loads(row["files_json"] or "[]")
+                files = tuple(
+                    ModelFile.from_dict(f) for f in raw_files if isinstance(f, dict)
+                )
+            except (ValueError, TypeError, DomainError) as e:
+                log.warning(
+                    "ignoring corrupt installed model %s/%s: %s", engine_id, row["model_id"], e
+                )
+                continue
+            commercial = row["commercial_use"]
+            specs.append(
+                ModelSpec(
+                    id=row["model_id"],
+                    default=False,
+                    files=files,
+                    license=row["license"],
+                    commercial_use=None if commercial is None else bool(commercial),
+                    name=row["name"],
+                    source=row["source"] or "zip",
+                    source_url=row["source_url"],
+                    revision=row["revision"],
+                )
+            )
+        return specs
+
+    def models_for(self, descriptor: EngineDescriptor) -> list[ModelSpec]:
+        """Manifest models first, then models installed from Hugging Face or a zip."""
+        manifest = list(descriptor.manifest.models)
+        declared = {m.id for m in manifest}
+        extra = [m for m in self.registered_specs(descriptor.id) if m.id not in declared]
+        return manifest + extra
+
+    def _check_new_model_id(self, descriptor: EngineDescriptor, model_id: str) -> None:
+        if not is_safe_relative_name(model_id) or "/" in model_id:
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST,
+                f"invalid model id: {model_id!r} (use a single folder name, no `/`)",
+            )
+        declared = {m.id for m in descriptor.manifest.models}
+        if model_id in declared:
+            raise DomainError(
+                ErrorCode.INVALID_MODEL,
+                f"model `{model_id}` is declared by the `{descriptor.id}` manifest; choose another model id",
+            )
+
+    def register_installed(
+        self,
+        descriptor: EngineDescriptor,
+        model_id: str,
+        *,
+        name: str | None,
+        source: str,
+        files: list[ModelFile] | tuple[ModelFile, ...],
+        source_url: str | None = None,
+        revision: str | None = None,
+        license: str | None = None,
+        commercial_use: bool | None = None,
+    ) -> ModelSpec:
+        """Create/replace the registry row of a model installed from HF or a zip."""
+        eid = descriptor.id
+        self.model_dir(eid, model_id)  # validates engine id and model id
+        self._check_new_model_id(descriptor, model_id)
+        now = int(time.time())
+        files_json = json.dumps([f.to_dict() for f in files], ensure_ascii=False)
+        with self.db.lock, self.db.conn:
+            self.db.conn.execute(
+                "INSERT INTO installed_models(engine_id, model_id, name, source, source_url, revision, "
+                "license, commercial_use, files_json, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(engine_id, model_id) DO UPDATE SET "
+                "name=excluded.name, source=excluded.source, source_url=excluded.source_url, "
+                "revision=excluded.revision, license=excluded.license, "
+                "commercial_use=excluded.commercial_use, files_json=excluded.files_json, "
+                "updated_at=excluded.updated_at",
+                (
+                    eid,
+                    model_id,
+                    name or model_id,
+                    source,
+                    source_url,
+                    revision,
+                    license,
+                    None if commercial_use is None else int(bool(commercial_use)),
+                    files_json,
+                    now,
+                    now,
+                ),
+            )
+        spec, _ = self.find_model(descriptor, model_id)
+        if spec is None:  # pragma: no cover - defensive
+            raise DomainError(ErrorCode.INTERNAL, f"could not register model `{model_id}`")
+        return spec
+
+    def unregister_installed(self, engine_id: str, model_id: str) -> None:
+        with self.db.lock, self.db.conn:
+            self.db.conn.execute(
+                "DELETE FROM installed_models WHERE engine_id=? AND model_id=?",
+                (engine_id, model_id),
+            )
+            self.db.conn.execute(
+                "DELETE FROM model_state WHERE engine_id=? AND model_id=?",
+                (engine_id, model_id),
+            )
+
+    def delete_installed_model(self, descriptor: EngineDescriptor, model_id: str) -> None:
+        """Remove a custom installed model: its files on disk, its registry row and its state."""
+        spec, _ = self.find_model(descriptor, model_id)
+        if spec is None:
+            raise DomainError(ErrorCode.INVALID_MODEL, f"unknown model `{model_id}`")
+        if not spec.custom:
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST,
+                f"model `{model_id}` is declared by the `{descriptor.id}` manifest and cannot be removed",
+            )
+        if (descriptor.id, spec.id) in self._active:
+            raise DomainError(ErrorCode.BUSY, f"model `{model_id}` is in use by an install/download")
+        target = self.model_dir(descriptor.id, spec.id)
+        try:
+            if target.exists():
+                shutil.rmtree(target)
+        except OSError as e:
+            raise DomainError(
+                ErrorCode.RUNTIME_ERROR, f"could not remove model files: {e}"
+            ) from e
+        self._verify_cache.clear()
+        self.unregister_installed(descriptor.id, spec.id)
+
     def engine_models(self, descriptor: EngineDescriptor) -> list[ModelStatus]:
-        return [self.model_status(descriptor, m) for m in descriptor.manifest.models]
+        return [self.model_status(descriptor, m) for m in self.models_for(descriptor)]
 
     def find_model(self, descriptor: EngineDescriptor, model_id: str | None) -> tuple[ModelSpec | None, bool]:
-        """(ModelSpec, is_default) for `model_id` or the manifest default."""
+        """(ModelSpec, is_default) for `model_id` or the manifest default.
+
+        `model_id=None` always resolves to a manifest model (installed models are never the
+        default); an explicit id may also name an installed model.
+        """
         m = descriptor.manifest
-        if not m.models:
-            return None, False
+        manifest_models = list(m.models)
         if model_id is None:
-            for mod in m.models:
+            if not manifest_models:
+                return None, False
+            for mod in manifest_models:
                 if mod.default:
                     return mod, True
-            return m.models[0], True
-        for mod in m.models:
+            return manifest_models[0], True
+        for mod in manifest_models:
+            if mod.id == model_id:
+                return mod, False
+        for mod in self.registered_specs(descriptor.id):
             if mod.id == model_id:
                 return mod, False
         return None, False
@@ -634,6 +851,251 @@ class ModelManager:
         else:
             # Some manifest files are still missing; nothing is wrong with the ones installed.
             self._set_state(descriptor.id, spec.id, "partial", status.total_bytes, None)
+        return status
+
+    # ---- install from a Hugging Face URL ----
+    async def preview_hf(
+        self, url: str, client: httpx.AsyncClient | None = None
+    ) -> HfPreview:
+        """Parse + resolve a Hugging Face link into a file list (no writes to disk)."""
+        ref = parse_hf_url(url, self.hf_endpoint)
+        own = client is None
+        if own:
+            client = default_client()
+        try:
+            return await hf_preview(client, self.hf_endpoint, ref)
+        finally:
+            if own:
+                await client.aclose()
+
+    async def install_hf(
+        self,
+        descriptor: EngineDescriptor,
+        model_id: str,
+        url: str,
+        *,
+        name: str | None = None,
+        client: httpx.AsyncClient | None = None,
+    ) -> ModelSpec:
+        """Resolve a Hugging Face link, register the model and return its spec.
+
+        Files are not downloaded here: the caller starts `download_model` (in the background,
+        or awaited with `wait=true`), which resumes/retries from the stored file list.
+        """
+        eid = descriptor.id
+        self.model_dir(eid, model_id)
+        self._check_new_model_id(descriptor, model_id)
+        if (eid, model_id) in self._active:
+            raise DomainError(ErrorCode.BUSY, f"model `{model_id}` is already being downloaded")
+        info = await self.preview_hf(url, client=client)
+        return self.register_installed(
+            descriptor,
+            model_id,
+            name=name or model_id,
+            source="hf",
+            files=info.files,
+            source_url=url.strip(),
+            revision=info.commit,
+            license=info.license,
+            commercial_use=None,
+        )
+
+    # ---- install from a zip of the model folder (custom model) ----
+    def install_zip_model(
+        self,
+        descriptor: EngineDescriptor,
+        model_id: str | None,
+        zip_path: str,
+        *,
+        name: str | None = None,
+        max_bytes: int | None = None,
+    ) -> ModelStatus:
+        """Install a model from a zip holding its folder (at the root or one top-level folder).
+
+        Unlike the manifest-bound `import_zip`, nothing must match an engine manifest: the
+        extracted files become an installed model for `descriptor`, and each file's sha256 is
+        recorded during extraction. An optional `model.json` at the model root may carry
+        `{"id", "name", "engine", "license", "commercial_use"}`.
+        """
+        src = Path(zip_path)
+        if not str(zip_path).strip():
+            raise DomainError(ErrorCode.INVALID_REQUEST, "zip path is required")
+        if not src.is_file():
+            raise DomainError(ErrorCode.INVALID_INPUT, f"zip file not found: {src}")
+        if max_bytes is not None and src.stat().st_size > max_bytes:
+            raise DomainError(
+                ErrorCode.RESOURCE_EXHAUSTED,
+                f"zip file is larger than the {max_bytes} byte limit",
+            )
+        try:
+            zf = zipfile.ZipFile(src)
+        except (zipfile.BadZipFile, OSError) as e:
+            raise DomainError(ErrorCode.INVALID_INPUT, f"not a valid zip file: {e}") from e
+        with zf:
+            infos = [i for i in zf.infolist() if not i.is_dir()]
+            if len(infos) > MAX_PACK_FILES:
+                raise DomainError(
+                    ErrorCode.INVALID_INPUT,
+                    f"model pack has too many files ({len(infos)} > {MAX_PACK_FILES})",
+                )
+            total = sum(i.file_size for i in infos)
+            if total > MAX_PACK_UNCOMPRESSED_BYTES:
+                raise DomainError(
+                    ErrorCode.INVALID_INPUT,
+                    f"model pack is too large uncompressed ({total} bytes)",
+                )
+            entries: list[tuple[tuple[str, ...], zipfile.ZipInfo]] = []
+            for info in infos:
+                parts = tuple(
+                    p for p in info.filename.replace("\\", "/").split("/") if p not in ("", ".")
+                )
+                if not parts or any(p == ".." for p in parts):
+                    continue
+                if any(p.startswith(".") or p == "__MACOSX" for p in parts):
+                    continue
+                if info.flag_bits & 0x1:
+                    raise DomainError(
+                        ErrorCode.INVALID_INPUT,
+                        f"model pack member is encrypted: {info.filename}",
+                    )
+                entries.append((parts, info))
+            if not entries:
+                raise DomainError(ErrorCode.INVALID_INPUT, "zip has no model files")
+            meta: dict[str, Any] = {}
+            meta_entries = sorted(
+                (e for e in entries if e[0][-1] == ZIP_META_NAME and len(e[0]) <= 2),
+                key=lambda e: len(e[0]),
+            )
+            if meta_entries:
+                _, meta_info = meta_entries[0]
+                if meta_info.file_size > 1024 * 1024:
+                    raise DomainError(ErrorCode.INVALID_INPUT, "model.json is too large")
+                try:
+                    loaded = json.loads(zf.read(meta_info).decode("utf-8"))
+                except (
+                    UnicodeDecodeError,
+                    ValueError,
+                    OSError,
+                    RuntimeError,
+                    zipfile.BadZipFile,
+                ) as e:
+                    raise DomainError(ErrorCode.INVALID_INPUT, f"invalid model.json: {e}") from e
+                if isinstance(loaded, dict):
+                    meta = loaded
+            # A single top-level folder wraps the model (the zip packs the model folder itself).
+            # A root-level model.json does not count as a folder name.
+            content_parts = [
+                parts
+                for parts, _ in entries
+                if not (len(parts) == 1 and parts[0] == ZIP_META_NAME)
+            ]
+            if not content_parts:
+                raise DomainError(ErrorCode.INVALID_INPUT, "zip has no model files")
+            first_segments = {parts[0] for parts in content_parts}
+            strip_top = len(first_segments) == 1 and all(len(parts) > 1 for parts in content_parts)
+            top = next(iter(first_segments)) if strip_top else None
+            files: list[tuple[str, zipfile.ZipInfo]] = []
+            for parts, info in entries:
+                rel_parts = parts[1:] if strip_top else parts
+                if len(rel_parts) == 1 and rel_parts[0] == ZIP_META_NAME:
+                    continue  # metadata file, not part of the model
+                rel = "/".join(rel_parts)
+                if not rel or not is_safe_relative_name(rel):
+                    continue
+                files.append((rel, info))
+            if not files:
+                raise DomainError(ErrorCode.INVALID_INPUT, "zip has no model files")
+            chosen = (model_id or "").strip()
+            if not chosen and isinstance(meta.get("id"), str):
+                chosen = meta["id"].strip()
+            if not chosen and top:
+                chosen = top
+            if not chosen:
+                chosen = src.stem
+            if not is_safe_relative_name(chosen):
+                raise DomainError(ErrorCode.INVALID_REQUEST, f"invalid model id: {chosen!r}")
+            declared_engine = meta.get("engine")
+            if (
+                isinstance(declared_engine, str)
+                and declared_engine
+                and declared_engine != descriptor.id
+            ):
+                raise DomainError(
+                    ErrorCode.INVALID_INPUT,
+                    f"model.json declares engine `{declared_engine}` but this zip is being "
+                    f"installed for `{descriptor.id}`",
+                )
+            self.model_dir(descriptor.id, chosen)
+            self._check_new_model_id(descriptor, chosen)
+            key = (descriptor.id, chosen)
+            if key in self._active:
+                raise DomainError(ErrorCode.BUSY, f"model `{chosen}` is being downloaded")
+            target_dir = self.model_dir(descriptor.id, chosen)
+            target_dir.parent.mkdir(parents=True, exist_ok=True)
+            stage = target_dir.with_name(target_dir.name + ".installing")
+            shutil.rmtree(stage, ignore_errors=True)
+            stage.mkdir(parents=True)
+            installed_files: list[ModelFile] = []
+            try:
+                for rel, info in files:
+                    if info.file_size > MAX_PACK_FILE_BYTES:
+                        raise DomainError(
+                            ErrorCode.INVALID_INPUT, f"model pack member is too large: {rel}"
+                        )
+                    if info.file_size == 0:
+                        raise DomainError(
+                            ErrorCode.INVALID_INPUT, f"model pack member is empty: {rel}"
+                        )
+                    dest = stage / rel
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    h = hashlib.sha256()
+                    written = 0
+                    try:
+                        with zf.open(info) as zin, open(dest, "wb") as zout:
+                            while True:
+                                chunk = zin.read(CHUNK_SIZE)
+                                if not chunk:
+                                    break
+                                written += len(chunk)
+                                h.update(chunk)
+                                zout.write(chunk)
+                    except (zipfile.BadZipFile, OSError, RuntimeError) as e:
+                        raise DomainError(
+                            ErrorCode.INVALID_INPUT, f"could not extract `{rel}`: {e}"
+                        ) from e
+                    installed_files.append(
+                        ModelFile(name=rel, sha256=h.hexdigest(), size=written)
+                    )
+                old = target_dir.with_name(target_dir.name + ".old")
+                if target_dir.exists():
+                    shutil.rmtree(old, ignore_errors=True)
+                    os.replace(target_dir, old)
+                    os.replace(stage, target_dir)
+                    shutil.rmtree(old, ignore_errors=True)
+                else:
+                    os.replace(stage, target_dir)
+            except BaseException:
+                shutil.rmtree(stage, ignore_errors=True)
+                raise
+        self._verify_cache.clear()
+        meta_name = meta.get("name") if isinstance(meta.get("name"), str) else None
+        meta_license = meta.get("license") if isinstance(meta.get("license"), str) else None
+        meta_commercial = (
+            meta.get("commercial_use") if isinstance(meta.get("commercial_use"), bool) else None
+        )
+        spec = self.register_installed(
+            descriptor,
+            chosen,
+            name=(name or "").strip() or meta_name or chosen,
+            source="zip",
+            files=installed_files,
+            license=meta_license,
+            commercial_use=meta_commercial,
+        )
+        status = self.model_status(descriptor, spec)
+        self._set_state(
+            descriptor.id, spec.id, "installed", status.total_bytes, status.total_bytes
+        )
         return status
 
     # ---- download with resume ----

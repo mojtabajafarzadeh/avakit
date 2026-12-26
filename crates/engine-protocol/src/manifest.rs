@@ -56,6 +56,9 @@ pub struct ModelFile {
     pub uncompressed_sha256: Option<String>,
     #[serde(default)]
     pub uncompressed_size: Option<u64>,
+    /// Git blob sha1 for small non-LFS files (Hugging Face tree API); optional, host-only.
+    #[serde(default)]
+    pub git_sha1: Option<String>,
 }
 
 /// Type of a parameter in `manifest.params`.

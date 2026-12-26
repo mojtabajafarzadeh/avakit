@@ -61,6 +61,8 @@
 
 SHA-256 کامل همه فایل‌های pokka-q8/pokka-mini-q8 از طریق Hugging Face tree API در دسترس است؛ فقط فایل‌های اصلی در این جدول آمده. `voices/voices.json` نسخه `pokka-1.0-studio-cast`، ۴۰ صوت (۳۰ برای mini)، صوت فارسی: «Persian — Female (Mana-TTS)» لایسنس CC0-1.0.
 
+مدل `pokka-q8` در `engines/pokka/engine.json` با هر ۵۴ فایل پوشه `pokka-q8` در commit `b446ce463298e0b45565b8885c6ab5d74b5e141e` ثبت شده است (مدل `model.safetensors` ۴۸۶٬۵۷۶٬۵۶۸ بایت + `assets/*.gz` + همه ۴۰ فایل `voices/presets/*.safetensors` + فایل‌های کوچک؛ فایل‌های غیر-LFS کوچک با `git_sha1` از HF tree API تأیید می‌شوند).
+
 ### Denoise (DPDFNet)
 
 | فایل | حجم (بایت) | SHA-256 | URL |

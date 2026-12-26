@@ -19,6 +19,8 @@ class Settings:
     load_timeout: float = 60.0
     cancel_timeout: float = 5.0
     shutdown_timeout: float = 3.0
+    # Base URL used to parse Hugging Face model links and to call the HF API / resolve files.
+    hf_endpoint: str = "https://huggingface.co"
     # session token: required for mutating API calls when the server is not started in test mode.
     require_token: bool = True
 
@@ -29,4 +31,6 @@ class Settings:
         s.port = int(os.environ.get("AVAKIT_PORT", s.port))
         if d := os.environ.get("AVAKIT_DATA_DIR"):
             s.data_dir = Path(d) / "avakit"
+        if hf := os.environ.get("AVAKIT_HF_ENDPOINT"):
+            s.hf_endpoint = hf
         return s

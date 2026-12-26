@@ -66,6 +66,24 @@ class ImportModelPackRequest(BaseModel):
     source_path: str = Field(min_length=1)
 
 
+class HfPreviewRequest(BaseModel):
+    url: str = Field(min_length=1)
+
+
+class StartHfInstallRequest(BaseModel):
+    url: str = Field(min_length=1)
+    engine_id: str = Field(min_length=1)
+    model_id: str = Field(min_length=1)
+    name: str | None = None
+
+
+class InstallZipModelRequest(BaseModel):
+    engine_id: str = Field(min_length=1)
+    model_id: str | None = None
+    source_path: str = Field(min_length=1)
+    name: str | None = None
+
+
 class PipelineStep(BaseModel):
     kind: Literal["stt", "tts", "denoise", "ocr"]
     engine_id: str | None = None

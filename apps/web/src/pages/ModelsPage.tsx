@@ -1,25 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  deleteInstalledModel,
   downloadModel,
   importModel,
   importModelUpload,
   importModelZip,
   importModelZipUpload,
+  installHfModel,
+  installModelZipPath,
+  installModelZipUpload,
   listModels,
+  previewHfModel,
 } from '../api/models';
 import Layout from '../components/Layout';
-import type { ModelFileStatus, ModelStatus } from '../types/api';
+import type { HfPreview, ModelFileStatus, ModelStatus, ModelsResponse } from '../types/api';
 
 function formatBytes(n: number | null | undefined): string {
   if (n === null || n === undefined) return '—';
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 function statusBadge(m: ModelStatus): { label: string; cls: string } {
   if (m.complete) return { label: 'نصب و تأییدشده', cls: 'bg-emerald-100 text-emerald-800' };
-  if (m.active)
+  if (m.active || m.state.state === 'downloading')
     return { label: 'در حال دانلود', cls: 'bg-sky-100 text-sky-800' };
   if (m.state.state === 'error')
     return { label: 'خطا', cls: 'bg-red-100 text-red-700' };
@@ -29,6 +35,12 @@ function statusBadge(m: ModelStatus): { label: string; cls: string } {
   const partial = m.files.reduce((s, f) => s + f.partial_bytes, 0);
   if (partial > 0) return { label: 'ناقص (قابل ادامه)', cls: 'bg-amber-100 text-amber-800' };
   return { label: 'نصب نشده', cls: 'bg-slate-100 text-slate-700' };
+}
+
+function sourceBadge(m: ModelStatus): { label: string; cls: string } | null {
+  if (m.source === 'hf') return { label: 'از هاگینگ‌فیس', cls: 'bg-violet-100 text-violet-800' };
+  if (m.source === 'zip') return { label: 'از ZIP', cls: 'bg-amber-100 text-amber-800' };
+  return { label: 'رسمی (manifest)', cls: 'bg-slate-100 text-slate-600' };
 }
 
 function fileBadge(f: ModelFileStatus): { label: string; cls: string } {
@@ -41,6 +53,7 @@ function fileBadge(f: ModelFileStatus): { label: string; cls: string } {
 
 export default function ModelsPage() {
   const [models, setModels] = useState<ModelStatus[]>([]);
+  const [engines, setEngines] = useState<ModelsResponse['engines']>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -49,26 +62,58 @@ export default function ModelsPage() {
   const [zipPathInputs, setZipPathInputs] = useState<Record<string, string>>({});
   const fileInputs = useRef<Record<string, HTMLInputElement | null>>({});
   const zipInputs = useRef<Record<string, HTMLInputElement | null>>({});
+  const zipFileRef = useRef<HTMLInputElement | null>(null);
+
+  // "add model" card
+  const [addTab, setAddTab] = useState<'hf' | 'zip'>('hf');
+  const [hfUrl, setHfUrl] = useState('');
+  const [hfPreview, setHfPreview] = useState<HfPreview | null>(null);
+  const [hfEngine, setHfEngine] = useState('');
+  const [hfModelId, setHfModelId] = useState('');
+  const [zipEngine, setZipEngine] = useState('');
+  const [zipModelId, setZipModelId] = useState('');
+  const [zipSourcePath, setZipSourcePath] = useState('');
+  const [addMessage, setAddMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const defaultEngine = engines[0]?.id ?? '';
+  const selectedHfEngine = hfEngine || defaultEngine;
+  const selectedZipEngine = zipEngine || defaultEngine;
+  // A manifest model with the same id already owns `<models>/<engine>/<id>/`; installing a
+  // custom model under that id is rejected by the host, so warn before the user tries.
+  const hfManifestCollision =
+    hfPreview !== null &&
+    models.some(
+      (m) =>
+        m.engine_id === selectedHfEngine &&
+        m.model_id === hfModelId.trim() &&
+        !m.custom,
+    );
+  const zipManifestCollision =
+    models.some(
+      (m) => m.engine_id === selectedZipEngine && m.model_id === zipModelId.trim() && !m.custom,
+    );
+
+  const applyList = useCallback((res: ModelsResponse) => {
+    setModels(res.models);
+    setEngines(res.engines);
+    setError(null);
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
-      const res = await listModels();
-      setModels(res.models);
-      setError(null);
+      applyList(await listModels());
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyList]);
 
   useEffect(() => {
     let cancelled = false;
     listModels()
       .then((res) => {
-        if (cancelled) return;
-        setModels(res.models);
-        setError(null);
+        if (!cancelled) applyList(res);
       })
       .catch((e: Error) => {
         if (!cancelled) setError(e.message);
@@ -79,10 +124,12 @@ export default function ModelsPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [applyList]);
 
-  // poll while a download is active
-  const anyActive = models.some((m) => m.active);
+  // poll while a download/install is active
+  const anyActive = models.some(
+    (m) => m.active || m.state.state === 'downloading' || m.state.state === 'queued',
+  );
   useEffect(() => {
     if (!anyActive) return;
     const id = window.setInterval(() => {
@@ -95,12 +142,106 @@ export default function ModelsPage() {
     setMessages((prev) => ({ ...prev, [key]: { ok, text } }));
   }
 
+  async function handleHfPreview() {
+    if (!hfUrl.trim()) {
+      setAddMessage({ ok: false, text: 'لینک هاگینگ‌فیس را وارد کنید.' });
+      return;
+    }
+    setBusy('add:hf-preview');
+    setAddMessage(null);
+    try {
+      const preview = await previewHfModel(hfUrl.trim());
+      setHfPreview(preview);
+      setHfModelId((cur) => cur.trim() || preview.suggested_model_id);
+    } catch (e) {
+      setHfPreview(null);
+      setAddMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleHfInstall() {
+    if (!hfPreview) return;
+    const engine = selectedHfEngine;
+    const modelId = hfModelId.trim();
+    if (!engine || !modelId) {
+      setAddMessage({ ok: false, text: 'هسته و شناسه مدل را مشخص کنید.' });
+      return;
+    }
+    setBusy('add:hf-install');
+    setAddMessage(null);
+    try {
+      await installHfModel(hfUrl.trim(), engine, modelId);
+      setAddMessage({
+        ok: true,
+        text: `دانلود و نصب «${modelId}» شروع شد؛ پیشرفت را در فهرست پایین ببینید.`,
+      });
+      setHfPreview(null);
+      setHfUrl('');
+      setHfModelId('');
+      await refresh();
+    } catch (e) {
+      setAddMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleZipInstall() {
+    const engine = selectedZipEngine;
+    if (!engine) {
+      setAddMessage({ ok: false, text: 'هسته را انتخاب کنید.' });
+      return;
+    }
+    const file = zipFileRef.current?.files?.[0] ?? null;
+    const modelId = zipModelId.trim() || null;
+    if (!file && !zipSourcePath.trim()) {
+      setAddMessage({ ok: false, text: 'فایل zip را انتخاب کنید یا مسیر آن را وارد کنید.' });
+      return;
+    }
+    setBusy('add:zip-install');
+    setAddMessage(null);
+    try {
+      const st = file
+        ? await installModelZipUpload(engine, modelId, file)
+        : await installModelZipPath(engine, modelId, zipSourcePath.trim());
+      setAddMessage({
+        ok: true,
+        text: `مدل «${st.model_id}» نصب شد (${st.files.length} فایل، ${formatBytes(st.total_bytes)}).`,
+      });
+      setZipModelId('');
+      setZipSourcePath('');
+      if (zipFileRef.current) zipFileRef.current.value = '';
+      await refresh();
+    } catch (e) {
+      setAddMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function handleDownload(m: ModelStatus) {
     const key = `${m.engine_id}/${m.model_id}`;
     setBusy(key);
     try {
       await downloadModel(m.engine_id, m.model_id);
       setMessage(key, true, 'دانلود در پس‌زمینه شروع شد.');
+      await refresh();
+    } catch (e) {
+      setMessage(key, false, e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleDelete(m: ModelStatus) {
+    const key = `${m.engine_id}/${m.model_id}`;
+    if (!window.confirm(`مدل «${m.model_id}» و فایل‌هایش حذف شود؟`)) return;
+    setBusy(key);
+    try {
+      await deleteInstalledModel(m.engine_id, m.model_id);
+      setMessage(key, true, 'مدل حذف شد.');
       await refresh();
     } catch (e) {
       setMessage(key, false, e instanceof Error ? e.message : String(e));
@@ -190,15 +331,262 @@ export default function ModelsPage() {
   return (
     <Layout
       title="مدل‌ها"
-      subtitle="وضعیت مدل‌های هر هسته، دانلود با ادامه (resume) و بررسی SHA-256، و ورود از فایل محلی. دانلود فقط با کلیک شما شروع می‌شود."
+      subtitle="افزودن مدل با لینک هاگینگ‌فیس یا فایل ZIP، و وضعیت مدل‌های هسته‌ها. دانلود فقط با کلیک شما شروع می‌شود."
       currentPath="/models"
     >
-
       {error && (
         <div className="mb-4 rounded border border-red-300 bg-red-50 p-3 text-red-700">
           خطا در دریافت فهرست مدل‌ها: {error}
         </div>
       )}
+
+      {/* ------------------------------------------------ add model */}
+      <section className="mb-6 rounded-lg border border-slate-300 bg-white p-4 shadow-sm">
+        <h2 className="mb-3 text-lg font-semibold">افزودن مدل</h2>
+        <div className="mb-4 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setAddTab('hf')}
+            className={`rounded px-3 py-1.5 text-sm ${
+              addTab === 'hf' ? 'bg-slate-800 text-white' : 'border border-slate-300 bg-white'
+            }`}
+          >
+            از لینک هاگینگ‌فیس
+          </button>
+          <button
+            type="button"
+            onClick={() => setAddTab('zip')}
+            className={`rounded px-3 py-1.5 text-sm ${
+              addTab === 'zip' ? 'bg-slate-800 text-white' : 'border border-slate-300 bg-white'
+            }`}
+          >
+            فایل ZIP
+          </button>
+        </div>
+
+        {engines.length === 0 && (
+          <div className="mb-3 rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
+            هیچ هسته‌ای نصب نیست؛ برای افزودن مدل اول باید حداقل یک هسته در پوشه engines باشد.
+          </div>
+        )}
+
+        {addTab === 'hf' && (
+          <div>
+            <p className="mb-2 text-xs text-slate-500">
+              لینک مدل یا پوشه در هاگینگ‌فیس را بچسبانید (قالب:‌{' '}
+              <span dir="ltr" className="font-mono">
+                https://huggingface.co/&lt;owner&gt;/&lt;repo&gt;/tree/&lt;rev&gt;/&lt;folder&gt;
+              </span>
+              ). فایل‌ها به commit ثابت می‌شوند و SHA-256 (یا git blob) تأیید می‌شود. مدل‌های رسمی
+              manifest (مثل pokka-q8) از قبل در فهرست پایین با دکمه «دانلود» هستند. فقط مخازن عمومی.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                dir="ltr"
+                placeholder="https://huggingface.co/<owner>/<repo>/tree/<rev>/<folder>"
+                value={hfUrl}
+                onChange={(e) => {
+                  setHfUrl(e.target.value);
+                  setHfPreview(null);
+                }}
+                className="min-w-72 flex-1 rounded border border-slate-300 px-2 py-1.5 font-mono text-sm"
+              />
+              <button
+                type="button"
+                disabled={busy === 'add:hf-preview' || !hfUrl.trim()}
+                onClick={() => void handleHfPreview()}
+                className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:border-slate-600 disabled:opacity-50"
+              >
+                {busy === 'add:hf-preview' ? 'در حال بررسی…' : 'بررسی'}
+              </button>
+            </div>
+            {hfPreview && (
+              <div className="mt-3 rounded border border-slate-200 bg-slate-50 p-3 text-sm">
+                <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                  <div>
+                    <span className="text-slate-500">مخزن: </span>
+                    <span className="font-mono" dir="ltr">
+                      {hfPreview.repo}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">commit: </span>
+                    <span className="font-mono" dir="ltr">
+                      {hfPreview.commit.slice(0, 12)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">پوشه: </span>
+                    <span className="font-mono" dir="ltr">
+                      {hfPreview.subdir || '/'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">فایل‌ها: </span>
+                    {hfPreview.files.length} فایل، {formatBytes(hfPreview.total_bytes)}
+                  </div>
+                  {hfPreview.license && (
+                    <div>
+                      <span className="text-slate-500">لایسنس کارت مدل: </span>
+                      {hfPreview.license}
+                    </div>
+                  )}
+                </div>
+                <div className="mt-3 flex flex-wrap items-end gap-3">
+                  <label className="flex flex-col gap-1 text-xs">
+                    <span className="text-slate-600">هسته</span>
+                    <select
+                      dir="ltr"
+                      value={selectedHfEngine}
+                      onChange={(e) => setHfEngine(e.target.value)}
+                      className="min-w-40 rounded border border-slate-300 bg-white px-2 py-1 text-sm"
+                    >
+                      {engines.map((e) => (
+                        <option key={e.id} value={e.id}>
+                          {e.id} ({e.kind})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs">
+                    <span className="text-slate-600">شناسه مدل</span>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={hfModelId}
+                      onChange={(e) => setHfModelId(e.target.value)}
+                      className="min-w-48 rounded border border-slate-300 px-2 py-1 font-mono text-sm"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={
+                      busy === 'add:hf-install' ||
+                      !selectedHfEngine ||
+                      !hfModelId.trim() ||
+                      hfManifestCollision
+                    }
+                    onClick={() => void handleHfInstall()}
+                    className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
+                  >
+                    {busy === 'add:hf-install' ? 'در حال شروع…' : 'دانلود و نصب'}
+                  </button>
+                </div>
+                {hfManifestCollision && (
+                  <div className="mt-2 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">
+                    این شناسه مدل در manifest هسته «{selectedHfEngine}» هست؛ از دکمه «دانلود» همان
+                    کارت در فهرست پایین استفاده کنید یا شناسه دیگری بدهید.
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {addTab === 'zip' && (
+          <div>
+            <p className="mb-2 text-xs text-slate-500">
+              فایل zip باید محتویات پوشه مدل را در ریشه یا زیر یک پوشه داشته باشد (مثلاً{' '}
+              <span dir="ltr" className="font-mono">
+                pokka-q8/config.json
+              </span>
+              ). فایل{' '}
+              <span dir="ltr" className="font-mono">
+                model.json
+              </span>{' '}
+              اختیاری است:{' '}
+              <span dir="ltr" className="font-mono">
+                {'{"id","name","engine","license","commercial_use"}'}
+              </span>
+              .
+            </p>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="flex flex-col gap-1 text-xs">
+                <span className="text-slate-600">فایل zip</span>
+                <input
+                  ref={zipFileRef}
+                  type="file"
+                  accept=".zip,application/zip"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f && !zipModelId.trim()) {
+                      setZipModelId(f.name.replace(/\.zip$/i, ''));
+                    }
+                  }}
+                  className="max-w-60 text-xs"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-xs">
+                <span className="text-slate-600">یا مسیر فایل روی سرور</span>
+                <input
+                  type="text"
+                  dir="ltr"
+                  placeholder="/path/to/model.zip"
+                  value={zipSourcePath}
+                  onChange={(e) => setZipSourcePath(e.target.value)}
+                  className="min-w-56 rounded border border-slate-300 px-2 py-1 font-mono text-xs"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-xs">
+                <span className="text-slate-600">هسته</span>
+                <select
+                  dir="ltr"
+                  value={selectedZipEngine}
+                  onChange={(e) => setZipEngine(e.target.value)}
+                  className="min-w-40 rounded border border-slate-300 bg-white px-2 py-1 text-sm"
+                >
+                  {engines.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.id} ({e.kind})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-xs">
+                <span className="text-slate-600">شناسه مدل (اختیاری)</span>
+                <input
+                  type="text"
+                  dir="ltr"
+                  placeholder="از model.json یا نام فایل"
+                  value={zipModelId}
+                  onChange={(e) => setZipModelId(e.target.value)}
+                  className="min-w-44 rounded border border-slate-300 px-2 py-1 font-mono text-xs"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={
+                  busy === 'add:zip-install' || !selectedZipEngine || zipManifestCollision
+                }
+                onClick={() => void handleZipInstall()}
+                className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
+              >
+                {busy === 'add:zip-install' ? 'در حال نصب…' : 'نصب'}
+              </button>
+            </div>
+            {zipModelId.trim() && zipManifestCollision && (
+              <div className="mt-2 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">
+                این شناسه مدل در manifest هسته «{selectedZipEngine}» هست؛ شناسه دیگری بدهید (یا برای
+                مدل manifest از «نصب پیشرفته model pack» داخل کارت همان مدل استفاده کنید).
+              </div>
+            )}
+          </div>
+        )}
+
+        {addMessage && (
+          <div
+            className={`mt-3 rounded p-2 text-sm ${
+              addMessage.ok
+                ? 'border border-emerald-300 bg-emerald-50 text-emerald-800'
+                : 'border border-red-300 bg-red-50 text-red-700'
+            }`}
+          >
+            {addMessage.text}
+          </div>
+        )}
+      </section>
+
       {loading ? (
         <p className="text-slate-600">در حال بارگذاری…</p>
       ) : models.length === 0 ? (
@@ -209,6 +597,7 @@ export default function ModelsPage() {
             const badge = statusBadge(m);
             const modelKey = `${m.engine_id}/${m.model_id}`;
             const partial = m.files.reduce((s, f) => s + f.partial_bytes, 0);
+            const src = sourceBadge(m);
             return (
               <section
                 key={modelKey}
@@ -229,6 +618,9 @@ export default function ModelsPage() {
                   <span className={`rounded px-2 py-0.5 text-xs font-medium ${badge.cls}`}>
                     {badge.label}
                   </span>
+                  {src && (
+                    <span className={`rounded px-2 py-0.5 text-xs ${src.cls}`}>{src.label}</span>
+                  )}
                   {m.kind && <span className="text-xs text-slate-500">بخش: {m.kind}</span>}
                   <span className="text-xs text-slate-500">
                     حجم کل: {formatBytes(m.total_bytes)}
@@ -250,6 +642,14 @@ export default function ModelsPage() {
                           : 'غیرتجاری'}
                     </dd>
                   </div>
+                  {m.source_url && (
+                    <div className="sm:col-span-2">
+                      <dt className="inline text-slate-500">منبع: </dt>
+                      <dd className="inline break-all font-mono text-xs" dir="ltr">
+                        {m.source_url}
+                      </dd>
+                    </div>
+                  )}
                   <div className="sm:col-span-2">
                     <dt className="inline text-slate-500">مسیر ذخیره: </dt>
                     <dd className="inline font-mono text-xs" dir="ltr">
@@ -302,15 +702,58 @@ export default function ModelsPage() {
                   </div>
                 )}
 
-                <div className="mt-4">
-                  <h3 className="mb-2 text-sm font-semibold">فایل‌ها</h3>
-                  <div className="space-y-3">
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy === modelKey || m.active || m.complete}
+                    onClick={() => void handleDownload(m)}
+                    className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
+                  >
+                    {m.active
+                      ? 'در حال دانلود…'
+                      : m.complete
+                        ? 'دانلود شده است'
+                        : partial > 0 || m.state.state === 'error'
+                          ? 'ادامه / تلاش مجدد دانلود'
+                          : 'دانلود مدل'}
+                  </button>
+                  {m.complete && (
+                    <span className="text-sm text-emerald-700">
+                      مدل آماده استفاده در بخش‌های پردازش است.
+                    </span>
+                  )}
+                  {m.custom && (
+                    <button
+                      type="button"
+                      disabled={busy === modelKey || m.active}
+                      onClick={() => void handleDelete(m)}
+                      className="rounded border border-red-300 px-3 py-1.5 text-sm text-red-700 hover:border-red-600 disabled:opacity-50"
+                    >
+                      حذف مدل
+                    </button>
+                  )}
+                  {messages[modelKey] && (
+                    <span
+                      className={`text-sm ${
+                        messages[modelKey].ok ? 'text-emerald-700' : 'text-red-700'
+                      }`}
+                    >
+                      {messages[modelKey].text}
+                    </span>
+                  )}
+                </div>
+
+                <details className="mt-4 rounded border border-slate-200 bg-slate-50 p-3">
+                  <summary className="cursor-pointer text-sm font-semibold">
+                    فایل‌ها ({m.files.length})
+                  </summary>
+                  <div className="mt-3 space-y-3">
                     {m.files.map((f) => {
                       const fkey = `${modelKey}/${f.name}`;
                       const fb = fileBadge(f);
                       const msg = messages[fkey];
                       return (
-                        <div key={f.name} className="rounded border border-slate-200 p-3">
+                        <div key={f.name} className="rounded border border-slate-200 bg-white p-3">
                           <div className="flex flex-wrap items-center gap-2 text-sm">
                             <span className="font-mono" dir="ltr">
                               {f.name}
@@ -324,12 +767,6 @@ export default function ModelsPage() {
                             <span className="text-xs text-slate-500">
                               حجم: {formatBytes(f.size ?? null)} / {formatBytes(f.expected_size)}
                             </span>
-                          </div>
-                          <div className="mt-1 break-all font-mono text-xs text-slate-500" dir="ltr">
-                            sha256: {f.expected_sha256 ?? '—'}
-                            {f.present && f.sha256 && f.sha256 !== f.expected_sha256 && (
-                              <span className="text-red-700"> (فعلی: {f.sha256})</span>
-                            )}
                           </div>
                           {f.problem && (
                             <div className="mt-1 text-xs text-red-700">{f.problem}</div>
@@ -384,93 +821,62 @@ export default function ModelsPage() {
                       );
                     })}
                   </div>
-                </div>
+                </details>
 
-                <div className="mt-4 rounded border border-slate-200 bg-slate-50 p-3">
-                  <h3 className="mb-2 text-sm font-semibold">نصب model pack (فایل zip)</h3>
-                  <p className="mb-2 text-xs text-slate-500">
-                    فایل zip باید همه فایل‌های manifest این مدل را داشته باشد (در ریشه یا زیر یک
-                    پوشه). هر فایل قبل از ذخیره با size و sha256 بررسی می‌شود.
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="text"
-                      dir="ltr"
-                      placeholder="/path/to/model-pack.zip"
-                      value={zipPathInputs[modelKey] ?? ''}
-                      onChange={(e) =>
-                        setZipPathInputs((p) => ({ ...p, [modelKey]: e.target.value }))
-                      }
-                      className="min-w-56 flex-1 rounded border border-slate-300 px-2 py-1 font-mono text-xs"
-                    />
-                    <button
-                      type="button"
-                      disabled={busy === `zip:${modelKey}`}
-                      onClick={() => void handleZipPath(m)}
-                      className="rounded border border-slate-300 px-2 py-1 text-xs hover:border-slate-600 disabled:opacity-50"
-                    >
-                      نصب از مسیر zip
-                    </button>
-                    <input
-                      ref={(el) => {
-                        zipInputs.current[modelKey] = el;
-                      }}
-                      type="file"
-                      accept=".zip,application/zip"
-                      className="max-w-56 text-xs"
-                    />
-                    <button
-                      type="button"
-                      disabled={busy === `zip:${modelKey}`}
-                      onClick={() => void handleZipUpload(m)}
-                      className="rounded border border-slate-300 px-2 py-1 text-xs hover:border-slate-600 disabled:opacity-50"
-                    >
-                      نصب از فایل zip (مرورگر)
-                    </button>
-                  </div>
-                  {messages[`zip:${modelKey}`] && (
-                    <div
-                      className={`mt-2 rounded p-2 text-xs ${
-                        messages[`zip:${modelKey}`].ok
-                          ? 'border border-emerald-300 bg-emerald-50 text-emerald-800'
-                          : 'border border-red-300 bg-red-50 text-red-700'
-                      }`}
-                    >
-                      {messages[`zip:${modelKey}`].text}
+                {!m.custom && (
+                  <details className="mt-3 rounded border border-slate-200 bg-slate-50 p-3">
+                    <summary className="cursor-pointer text-xs text-slate-600">
+                      نصب پیشرفته model pack (zip دقیقاً مطابق manifest)
+                    </summary>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        dir="ltr"
+                        placeholder="/path/to/model-pack.zip"
+                        value={zipPathInputs[modelKey] ?? ''}
+                        onChange={(e) =>
+                          setZipPathInputs((p) => ({ ...p, [modelKey]: e.target.value }))
+                        }
+                        className="min-w-56 flex-1 rounded border border-slate-300 px-2 py-1 font-mono text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy === `zip:${modelKey}`}
+                        onClick={() => void handleZipPath(m)}
+                        className="rounded border border-slate-300 px-2 py-1 text-xs hover:border-slate-600 disabled:opacity-50"
+                      >
+                        نصب از مسیر zip
+                      </button>
+                      <input
+                        ref={(el) => {
+                          zipInputs.current[modelKey] = el;
+                        }}
+                        type="file"
+                        accept=".zip,application/zip"
+                        className="max-w-56 text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy === `zip:${modelKey}`}
+                        onClick={() => void handleZipUpload(m)}
+                        className="rounded border border-slate-300 px-2 py-1 text-xs hover:border-slate-600 disabled:opacity-50"
+                      >
+                        نصب از فایل zip (مرورگر)
+                      </button>
                     </div>
-                  )}
-                </div>
-
-                <div className="mt-4 flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={busy === modelKey || m.active || m.complete}
-                    onClick={() => void handleDownload(m)}
-                    className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
-                  >
-                    {m.active
-                      ? 'در حال دانلود…'
-                      : m.complete
-                        ? 'دانلود شده است'
-                        : partial > 0
-                          ? 'ادامه دانلود'
-                          : 'دانلود مدل'}
-                  </button>
-                  {m.complete && (
-                    <span className="text-sm text-emerald-700">
-                      مدل آماده استفاده در بخش‌های پردازش است.
-                    </span>
-                  )}
-                  {messages[modelKey] && (
-                    <span
-                      className={`text-sm ${
-                        messages[modelKey].ok ? 'text-emerald-700' : 'text-red-700'
-                      }`}
-                    >
-                      {messages[modelKey].text}
-                    </span>
-                  )}
-                </div>
+                    {messages[`zip:${modelKey}`] && (
+                      <div
+                        className={`mt-2 rounded p-2 text-xs ${
+                          messages[`zip:${modelKey}`].ok
+                            ? 'border border-emerald-300 bg-emerald-50 text-emerald-800'
+                            : 'border border-red-300 bg-red-50 text-red-700'
+                        }`}
+                      >
+                        {messages[`zip:${modelKey}`].text}
+                      </div>
+                    )}
+                  </details>
+                )}
               </section>
             );
           })}

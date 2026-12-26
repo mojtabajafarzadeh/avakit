@@ -12,6 +12,8 @@ export interface EngineModel {
   license: string | null;
   commercial_use: boolean | null;
   files: EngineModelFile[];
+  custom?: boolean;
+  source?: string;
 }
 
 export interface ParamSchema {
@@ -151,9 +153,29 @@ export interface ModelStatus {
   total_bytes: number;
   problem: string | null;
   files: ModelFileStatus[];
+  source: string;
+  source_url: string | null;
+  custom: boolean;
   kind?: EngineDescriptor['kind'];
   state: ModelState;
   active: boolean;
+}
+
+export interface HfPreviewFile {
+  name: string;
+  size: number | null;
+  sha256: string | null;
+}
+
+export interface HfPreview {
+  repo: string;
+  revision: string;
+  commit: string;
+  subdir: string;
+  suggested_model_id: string;
+  license: string | null;
+  total_bytes: number;
+  files: HfPreviewFile[];
 }
 
 export interface ModelsResponse {

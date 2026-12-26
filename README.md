@@ -67,9 +67,22 @@ kept per browser tab (sessionStorage). Every `/api/*` call except `/api/health` 
 Engines are installed as folders `~/.local/share/avakit/engines/<id>/engine.json` + executable and are discovered with
 `POST /api/engines/scan` (the «اسکن مجدد» button) without rebuilding or restarting the host; see `docs/add-engine.md`.
 
-Models are installed on the `/models` page: download from the manifest URL (resumable, SHA-256 verified), import from
-a local path or browser upload per file, or install a zip **model pack** (all files of a model, at the archive root or
-under one top-level folder) for the whole model at once. Nothing is downloaded automatically.
+Models are installed on the `/models` page. The simplest way is the «افزودن مدل» card at the top:
+
+- **Hugging Face link**: paste e.g. `https://huggingface.co/<owner>/<repo>/tree/<rev>/<folder>` (repo root or a
+  `/tree/<rev>/<folder>` link), press «بررسی», pick the engine and a new model id, then «دانلود و نصب». The host pins
+  the files to the resolved commit, downloads with resume, and verifies each file (sha256 for LFS files, git blob sha1
+  for the small ones). The installed model is registered in the host database and is immediately usable everywhere
+  (engine/model picker, «ارسال به…», pipelines). Public repos only; nothing is downloaded automatically. The official
+  `pokka-q8` (~497 MB) is already declared in the `pokka` manifest, so it needs no link: install it with one click.
+- **Zip file**: upload a zip of the model folder (files at the archive root or under one top-level folder, e.g.
+  `pokka-q8/config.json`). An optional `model.json` at the model root may carry
+  `{"id","name","engine","license","commercial_use"}`. Every file's sha256 is recorded at extraction.
+
+Models declared in an engine manifest (for example `pokka-mini-q8` and `pokka-q8` of the `pokka` engine) additionally
+have a one-click «دانلود مدل» button with resumable, SHA-256 verified downloads from their pinned URLs. Per-file
+manual import and the manifest-bound zip pack remain available under each model card's details. Models installed
+from a Hugging Face link or a zip can be removed again with «حذف مدل».
 
 CPU requirement: x86_64 with AVX2. On a CPU without AVX2 each engine exits with code 78 and a readable message
 (`CPU does not support AVX2...`) that is shown as the job error; `AVAKIT_ALLOW_NO_AVX2=1` lets it try anyway.

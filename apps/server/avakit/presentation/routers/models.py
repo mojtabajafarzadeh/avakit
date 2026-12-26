@@ -11,7 +11,14 @@ from fastapi import APIRouter, File, Form, Query, Request, UploadFile
 
 from ...domain.engine import EngineDescriptor, ModelSpec
 from ...domain.errors import DomainError, ErrorCode, InvalidModelError
-from ..schemas import ImportModelPackRequest, ImportModelRequest, StartDownloadRequest
+from ..schemas import (
+    HfPreviewRequest,
+    ImportModelPackRequest,
+    ImportModelRequest,
+    InstallZipModelRequest,
+    StartDownloadRequest,
+    StartHfInstallRequest,
+)
 from ..state import AppState
 
 log = logging.getLogger("avakit.models_api")
@@ -30,13 +37,16 @@ def _find_model(
     return desc, spec
 
 
-def _model_dict(state: AppState, desc: EngineDescriptor, spec: ModelSpec) -> dict[str, Any]:
-    st = state.models.model_status(desc, spec)
+def _status_dict(state: AppState, desc: EngineDescriptor, st: Any) -> dict[str, Any]:
     d = st.to_dict()
     d["kind"] = desc.manifest.kind
-    d["state"] = state.models.get_state(desc.id, spec.id)
-    d["active"] = state.models.is_active(desc.id, spec.id)
+    d["state"] = state.models.get_state(desc.id, st.model_id)
+    d["active"] = state.models.is_active(desc.id, st.model_id)
     return d
+
+
+def _model_dict(state: AppState, desc: EngineDescriptor, spec: ModelSpec) -> dict[str, Any]:
+    return _status_dict(state, desc, state.models.model_status(desc, spec))
 
 
 def _list_models(state: AppState) -> dict[str, Any]:
@@ -51,7 +61,7 @@ def _list_models(state: AppState) -> dict[str, Any]:
                 "languages": list(desc.manifest.languages),
             }
         )
-        for spec in desc.manifest.models:
+        for spec in state.models.models_for(desc):
             models_out.append(_model_dict(state, desc, spec))
     return {"engines": engines_out, "models": models_out}
 
@@ -121,7 +131,49 @@ async def start_download(
             state.model_tasks.pop(k, None)
 
     task.add_done_callback(_cleanup)
+    await asyncio.sleep(0)  # let the download task register itself as active
     return _model_dict(state, desc, spec)
+
+
+@router.post("/models/hf/preview")
+async def preview_hf(req: HfPreviewRequest, request: Request):
+    """Inspect a Hugging Face model link: resolved commit, folder and file list (no download)."""
+    state: AppState = request.app.state.avakit
+    preview = await state.models.preview_hf(req.url)
+    return preview.to_dict()
+
+
+@router.post("/models/hf/install")
+async def install_hf(
+    req: StartHfInstallRequest, request: Request, wait: bool = Query(default=False)
+):
+    """Install a model from a Hugging Face link (download starts with this user request).
+
+    Files are pinned to the resolved commit and verified (sha256 for LFS files, git blob sha1
+    for the small ones). Downloads run in the background unless `?wait=true`; a failed download
+    can be resumed/retried with `POST /api/models/{engine}/{model}/download`.
+    """
+    state: AppState = request.app.state.avakit
+    desc = state.engines.get(req.engine_id)
+    key = (desc.id, req.model_id)
+    existing = state.model_tasks.get(key)
+    if existing is not None and not existing.done():
+        raise DomainError(ErrorCode.BUSY, f"model `{req.model_id}` is already being downloaded")
+    spec = await state.models.install_hf(desc, req.model_id, req.url, name=req.name)
+    coro = _run_download(state, desc.id, spec.id, None)
+    if wait:
+        await coro
+        return await asyncio.to_thread(_model_dict, state, desc, spec)
+    task = asyncio.create_task(coro)
+    state.model_tasks[key] = task
+
+    def _cleanup(_t: asyncio.Task, k=key) -> None:
+        if state.model_tasks.get(k) is _t:
+            state.model_tasks.pop(k, None)
+
+    task.add_done_callback(_cleanup)
+    await asyncio.sleep(0)  # let the download task register itself as active
+    return await asyncio.to_thread(_model_dict, state, desc, spec)
 
 
 @router.post("/models/{engine_id}/{model_id}/import")
@@ -225,3 +277,60 @@ async def import_model_pack_upload(
     finally:
         tmp_path.unlink(missing_ok=True)
     return await asyncio.to_thread(_model_dict, state, desc, spec)
+
+
+# ---------------------------------------------------------------- simple model install (custom)
+@router.post("/models/install-zip")
+async def install_zip_model(req: InstallZipModelRequest, request: Request):
+    """Install a model from a zip of its folder (at the root or one top-level folder).
+
+    Optional `model.json` at the model root: {"id", "name", "engine", "license",
+    "commercial_use"}. No engine manifest entry is needed; the model is registered and ready.
+    """
+    state: AppState = request.app.state.avakit
+    desc = state.engines.get(req.engine_id)
+    status = await asyncio.to_thread(
+        state.models.install_zip_model,
+        desc,
+        req.model_id,
+        req.source_path,
+        name=req.name,
+        max_bytes=_upload_limit(state),
+    )
+    return await asyncio.to_thread(_status_dict, state, desc, status)
+
+
+@router.post("/models/install-zip-upload")
+async def install_zip_model_upload(
+    request: Request,
+    upload: UploadFile = File(alias="file"),
+    engine_id: str = Form(alias="engine_id"),
+    model_id: str | None = Form(default=None),
+    name: str | None = Form(default=None),
+):
+    """Install a model from a zip uploaded through the browser (simple structure, no manifest)."""
+    state: AppState = request.app.state.avakit
+    desc = state.engines.get(engine_id)
+    limit = _upload_limit(state)
+    tmp_path = await _save_upload(upload, state.tmp_dir, limit, prefix="model-zip-")
+    try:
+        status = await asyncio.to_thread(
+            state.models.install_zip_model,
+            desc,
+            model_id,
+            str(tmp_path),
+            name=name,
+            max_bytes=limit,
+        )
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    return await asyncio.to_thread(_status_dict, state, desc, status)
+
+
+@router.delete("/models/{engine_id}/{model_id}")
+async def delete_installed_model(engine_id: str, model_id: str, request: Request):
+    """Remove a model installed from Hugging Face or a zip (files + registry entry)."""
+    state: AppState = request.app.state.avakit
+    desc = state.engines.get(engine_id)
+    await asyncio.to_thread(state.models.delete_installed_model, desc, model_id)
+    return {"deleted": True, "engine_id": engine_id, "model_id": model_id}

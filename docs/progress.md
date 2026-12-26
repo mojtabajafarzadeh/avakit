@@ -712,3 +712,19 @@ exit=1
 - **M14 تکمیلی:** اسکریپت `install-engines.sh` (build و نصب هسته‌ها در data dir host)، ارجاع در README، اصلاح دستور `npm` در AGENTS.md. (اجرای `chmod +x install-engines.sh` پس از checkout لازم است چون این محیط امکان تعیین mode فایل جدید را ندارد؛ `bash install-engines.sh` هم کار می‌کند.)
 - **مستندات:** بازنویسی `docs/protocol.md §۵.۱` مطابق پیاده‌سازی asyncio و اصلاح جدول §۷.
 - **اجرانشده:** همچنان بدون شل؛ دستورهای تأیید اجرا نشده‌اند. `package-lock.json`، تأیید شنیداری TTS/میکروفون واقعی و تست هسته‌های واقعی در CI باقی مانده‌اند.
+
+
+
+---
+
+## افزودن ساده مدل (هاگینگ‌فیس / ZIP)
+
+- **ثبت مدل‌های سفارشی:** جدول `installed_models` (migration 4) و `ModelManager.models_for/registered_specs/register_installed/delete_installed_model`؛ `find_model`، `engine_models`، `/api/models` و `/api/engines` مدل‌های manifest و مدل‌های نصب‌شده را با هم برمی‌گردانند (فیلدهای `source`/`source_url`/`custom`). `ModelSpec`/`ModelFile` فیلدهای `source`/`source_url`/`revision`/`custom`/`git_sha1` گرفتند؛ `crates/engine-protocol` هم `git_sha1` اختیاری را می‌پذیرد.
+- **کلاینت هاگینگ‌فیس:** `infrastructure/huggingface.py` (`parse_hf_url`, `resolve_revision`, `preview`, `suggest_model_id`)؛ پین به commit، فهرست tree بازگشتی، LFS → sha256 و غیر-LFS → git blob sha1، URLهای `resolve/<commit>/<path>`؛ `Settings.hf_endpoint` (`AVAKIT_HF_ENDPOINT`).
+- **API جدید:** `POST /api/models/hf/preview`، `POST /api/models/hf/install` (`?wait=true`)، `POST /api/models/install-zip`، `POST /api/models/install-zip-upload`، `DELETE /api/models/{engine_id}/{model_id}`؛ `POST .../download` برای مدل‌های سفارشی HF هم کار می‌کند (ادامه/تلاش مجدد). `MODEL_NOT_FOUND` در پاسخ HTTP → 404.
+- **ZIP ساده:** `install_zip_model` — zip محتویات پوشه مدل (ریشه یا یک پوشه بالایی)، `model.json` اختیاری (`id`/`name`/`engine`/`license`/`commercial_use`)، محاسبه sha256 هنگام استخراج، رد فایل‌های مخفی/`__MACOSX`/`..`، همان سقف‌های model pack.
+- **مدل رسمی pokka-q8:** `engines/pokka/engine.json` مدل `pokka-q8` را با ۵۴ فایل (commit `b446ce…`) اضافه کرد تا با یک کلیک در `/models` دانلود شود (پیش‌فرض همچنان `pokka-mini-q8`).
+- **UI:** بازنویسی `ModelsPage.tsx` با کارت «افزودن مدل» (تب هاگینگ‌فیس: بررسی → نمایش commit/پوشه/حجم → انتخاب هسته و شناسه مدل → «دانلود و نصب»؛ تب ZIP: فایل یا مسیر + هسته + شناسه مدل → «نصب»)؛ کارت مدل‌ها فشرده شد (فهرست فایل‌ها و ورود دستی داخل `<details>`)، دکمه «حذف مدل» برای مدل‌های سفارشی؛ `api/models.ts` و `types/api.ts` به‌روزرسانی شدند.
+- **تست‌های جدید:** `tests/test_infrastructure/test_huggingface.py` (parse/resolve/preview با MockTransport)، `tests/test_presentation/test_api_custom_models.py` (پیش‌نمایش، نصب HF کامل/resume/تلاش مجدد/خطای hash/برخورد شناسه/حذف/job با مدل سفارشی، نصب ZIP از مسیر و آپلود، رد ورودی‌های ناامن/zip خراب؛ سرور جعلی HF محلی).
+- **مستندات:** README، `docs/add-engine.md`، `docs/architecture.md` (§۱۱) و `docs/deps.lock.md` به‌روزرسانی شدند.
+- **اجرانشده:** همچنان بدون شل؛ `cargo fmt/clippy/test`، `pytest` و `npm run lint && npm run build` در این محیط اجرا نشده‌اند. دانلود واقعی ۴۹۷MB pokka-q8 از هاگینگ‌فیس هم نیازمند اجرا روی سیستم کاربر است (تست‌ها با سرور جعلی تأیید می‌شوند).

@@ -32,6 +32,9 @@ class ModelFile:
     size: int | None = None
     uncompressed_sha256: str | None = None
     uncompressed_size: int | None = None
+    # Git blob sha1 of the content (40 hex): Hugging Face exposes it for small non-LFS files
+    # that have no sha256 in the tree API. Verified only when sha256 is absent.
+    git_sha1: str | None = None
 
     @classmethod
     def from_dict(cls, d: Any) -> "ModelFile":
@@ -43,6 +46,9 @@ class ModelFile:
         size = d.get("size")
         if size is not None and (not isinstance(size, int) or isinstance(size, bool) or size < 0):
             raise InvalidModelError(f"invalid size for {name}")
+        git_sha1 = d.get("git_sha1")
+        if git_sha1 is not None and not isinstance(git_sha1, str):
+            raise InvalidModelError(f"invalid git_sha1 for {name}")
         return cls(
             name=name,
             url=d.get("url"),
@@ -50,7 +56,22 @@ class ModelFile:
             size=size,
             uncompressed_sha256=d.get("uncompressed_sha256"),
             uncompressed_size=d.get("uncompressed_size"),
+            git_sha1=git_sha1,
         )
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "name": self.name,
+            "url": self.url,
+            "sha256": self.sha256,
+            "size": self.size,
+            "git_sha1": self.git_sha1,
+        }
+        if self.uncompressed_sha256 is not None:
+            out["uncompressed_sha256"] = self.uncompressed_sha256
+        if self.uncompressed_size is not None:
+            out["uncompressed_size"] = self.uncompressed_size
+        return out
 
 
 @dataclass(frozen=True)
@@ -62,6 +83,16 @@ class ModelSpec:
     commercial_use: bool | None = None
     name: str | None = None
     description: str | None = None
+    # Where the model comes from: "manifest" (declared in engine.json), "hf" (installed from a
+    # Hugging Face URL) or "zip" (installed from an uploaded zip model pack).
+    source: str = "manifest"
+    source_url: str | None = None
+    revision: str | None = None
+
+    @property
+    def custom(self) -> bool:
+        """True for models installed from Hugging Face or a zip (not declared in engine.json)."""
+        return self.source != "manifest"
 
     @classmethod
     def from_dict(cls, d: Any) -> "ModelSpec":

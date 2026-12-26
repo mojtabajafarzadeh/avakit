@@ -138,7 +138,9 @@ class AppState:
         self.tmp_dir = settings.data_dir / "tmp"
         self.artifacts = ArtifactStore(self.db, settings.data_dir / "artifacts")
         self.artifacts.artifacts_dir.mkdir(parents=True, exist_ok=True)
-        self.models = ModelManager(self.db, settings.data_dir / "models")
+        self.models = ModelManager(
+            self.db, settings.data_dir / "models", hf_endpoint=settings.hf_endpoint
+        )
         self.model_tasks: dict[tuple[str, str], asyncio.Task] = {}
         self.pipelines = PipelineStore(self.db, self.settings_store)
         self.pipeline_runs: dict[str, dict[str, Any]] = {}

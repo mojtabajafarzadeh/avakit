@@ -50,8 +50,12 @@ my-engine/
 - `accepts[].type` یکی از نوع‌های Artifact است: `audio` | `text` | `image` | `pdf`. Router فهرست «ارسال به…» را از همین می‌سازد. هسته OCR فقط `image` را اعلام می‌کند؛ اگر کاربر PDF بدهد، host پایتون به صورت عمومی (بر اساس `accepts`) PDF را با `pypdfium2` در ۲۰۰ DPI به تصویر رندر می‌کند (بخش ۶.۳ `docs/architecture.md`).
 - `accepts[]` با `"optional": true` (فقط برای `audio`): ورودی مرجع اختیاری در کنار ورودی اصلی (مثل voice cloning در pokka: `{"type":"audio","rate":24000,"channels":1,"optional":true}`). این ورودی هسته را مقصد «ارسال به…» نمی‌کند، در `/ws/mic` قابل استفاده نیست و به ۵ ثانیه محدود می‌شود. host فایل را با نرخ اعلام‌شده decode می‌کند و به ترتیب ورودی‌ها به هسته می‌فرستد.
 - `params` را UI به‌صورت خودکار به فرم تبدیل می‌کند: `type` یکی از `integer` | `number` | `string` | `boolean` | `enum`؛ برای `enum` فیلد `options`؛ برای عددی `min`/`max`.
-- مدل‌ها نباید داخل git بروند؛ فقط `url`، `sha256` و `size` در manifest ثبت می‌شوند. URL باید به commit/tag پایدار اشاره کند نه `main`.
-- مدل می‌تواند به صورت **model pack** (فایل zip) از صفحه `/models` نصب شود: `POST /api/models/{engine_id}/{model_id}/import-zip` با `{"source_path": "..."}` یا `import-zip-upload` با آپلود فایل. فایل‌های manifest مدل باید در ریشه zip یا زیر دقیقاً یک پوشه باشند؛ هر فایل با `size`/`sha256` بررسی می‌شود.
+- مدل‌ها نباید داخل git بروند؛ فقط `url`، `sha256` (و برای فایل‌های کوچک بدون sha256، `git_sha1`) و `size` در manifest ثبت می‌شوند. URL باید به commit/tag پایدار اشاره کند نه `main`.
+- دو راه ساده برای نصب مدل روی صفحه `/models` بدون دست‌زدن به manifest:
+  - **لینک هاگینگ‌فیس:** `POST /api/models/hf/preview` با `{"url": "https://huggingface.co/<owner>/<repo>/tree/<rev>/<folder>"}` (یا ریشه مخزن) فهرست فایل‌ها را برمی‌گرداند و `POST /api/models/hf/install` با `{"url","engine_id","model_id"}` آن را دانلود، تأیید و به‌عنوان مدل نصب‌شده برای هسته ثبت می‌کند. فایل‌ها به commit پین می‌شوند؛ LFS با sha256 و بقیه با git blob sha1 تأیید می‌شوند. فقط مخازن عمومی.
+  - **فایل ZIP:** `POST /api/models/install-zip` (`{"engine_id","model_id?","source_path"}`) یا `POST /api/models/install-zip-upload` (multipart: `file`, `engine_id`, `model_id?`) یک zip از محتویات پوشه مدل (در ریشه یا زیر یک پوشه بالایی) را در `<models>/<engine>/<model_id>/` باز می‌کند و با sha256 ثبت می‌کند. `model.json` اختیاری در ریشه مدل می‌تواند `{"id","name","engine","license","commercial_use"}` داشته باشد.
+  - مدل ثبت‌شده در جدول `installed_models` (migration 4) ذخیره می‌شود، در `/api/models` و `/api/engines` دیده می‌شود و در jobها با `model_id` قابل استفاده است؛ `DELETE /api/models/{engine_id}/{model_id}` فقط همین مدل‌های سفارشی را حذف می‌کند.
+- مدل‌های manifest هم می‌توانند به صورت **model pack** (فایل zip) از صفحه `/models` نصب شوند: `POST /api/models/{engine_id}/{model_id}/import-zip` با `{"source_path": "..."}` یا `import-zip-upload` با آپلود فایل. فایل‌های manifest مدل باید در ریشه zip یا زیر دقیقاً یک پوشه باشند؛ هر فایل با `size`/`sha256` بررسی می‌شود.
 
 ## ۲. پیاده‌سازی پروسه
 
@@ -119,7 +123,7 @@ engine-conformance --manifest path/to/my-engine/engine.json
 
 1. پوشه هسته را در `~/.local/share/avakit/engines/<id>/` (یا `$XDG_DATA_HOME/avakit/engines/<id>/`) کپی کنید.
 2. در UI، فهرست هسته‌ها را باز کنید (Registry هنگام start یا با «Scan» پوشه را می‌خواند). هسته بدون rebuild برنامه ظاهر می‌شود.
-3. مدل‌ها را از طریق `/models` (دانلود از URL، import از مسیر محلی، آپلود فایل، یا نصب model pack از فایل zip) نصب کنید یا داخل پوشه هسته قرار دهید اگر manifest `url` ندارد.
+3. مدل‌ها را از طریق `/models` نصب کنید: لینک هاگینگ‌فیس یا فایل ZIP در کارت «افزودن مدل» (مدل سفارشی برای هر هسته، بدون نیاز به manifest)، یا دکمه دانلود مدل‌های manifest (URL/sha256/size)، یا import از مسیر محلی/آپلود فایل. اگر manifest `url` ندارد، فایل‌ها را داخل پوشه هسته قرار دهید.
 4. در صفحه بخش مربوطه، هسته و مدل را انتخاب و execute کنید.
 
 ## ۵. چک‌لیست افزودن هسته دوم STT (مثال مشخص: `tinyasr-2`)
