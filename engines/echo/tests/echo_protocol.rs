@@ -10,12 +10,13 @@ use engine_protocol::frame::{Frame, MAX_PAYLOAD_BYTES, read_frame, write_frame};
 use engine_protocol::message::Message;
 
 fn echo_bin() -> PathBuf {
-    // Workspace target dir: <root>/target/debug/engine-echo (cargo builds all workspace binaries
-    // for integration tests only when they are dependencies; use CARGO_BIN_EXE if present).
+    // Cargo builds the `engine-echo` binary of this package and sets CARGO_BIN_EXE_engine-echo
+    // when running integration tests of the same package (`cargo test --workspace`), so the
+    // conformance tests work on a clean target directory.
     if let Ok(p) = std::env::var("CARGO_BIN_EXE_engine-echo") {
         return PathBuf::from(p);
     }
-    // Fallback: locate target dir from this test executable: <root>/target/debug/deps/echo_protocol-*
+    // Fallback if the env var is absent: <root>/target/debug/engine-echo.
     let exe = std::env::current_exe().unwrap();
     let debug_dir = exe.parent().unwrap().parent().unwrap();
     debug_dir.join("engine-echo")

@@ -353,3 +353,19 @@ build exit=0
 - `POST /api/models/pokka/pokka-q8/download` از `.part` موجود (۴۲۲٬۳۱۳٬۹۸۴ بایت) ادامه داد؛
 - نتیجه: `complete True installed True active False`, `state: {"state": "installed", "total_bytes": 497210545, "downloaded_bytes": 497210545, "error": None}`, `verified 54 of 54`;
 - اجرای واقعی TTS روی مدل جدید: `status=done pokka-q8 24000 103680 None None e4528966ae344ee1bdcf8386b826ad39` (result meta: `bundle=/home/amiram/.local/share/avakit/models/pokka/pokka-q8`, `samples=103680`, `voice=fa`).
+
+---
+## رفع خطای CI: cargo test --workspace و نبود engine-echo
+تاریخ: 2026-12-26.
+### علت
+- در GitHub Actions (job «Rust (fmt, clippy, test)»، مرحله `cargo test --workspace`) همه ۱۳ تست `echo_protocol` با `spawn engine-echo: Os { code: 2, kind: NotFound }` شکست می‌خوردند.
+- تست `crates/engine-sdk/tests/echo_protocol.rs` از `target/debug/engine-echo` اجرا می‌کرد، ولی پکیج `engine-sdk` باینری `engine-echo` را ندارد و هیچ crateی به آن dependency ندارد؛ پس `cargo test --workspace` روی target خالی آن باینری را build نمی‌کرد و `CARGO_BIN_EXE_engine-echo` هم ست نمی‌شد. محلی این فایل از قبل موجود بود (از `cargo build -p engine-echo` در pytest), بنابراین خطا دیده نمی‌شد.
+- در همان run با target خالی، تست `engine-conformance` هم چون `target/debug/engine-echo` را پیدا نکرد، خودش را skip کرد و green شد.
+### رفع
+- فایل به `engines/echo/tests/echo_protocol.rs` منتقل شد (پکیجی که خودش باینری `engine-echo` را دارد). Cargo برای تست‌های integration پکیج خودش، باینری را می‌سازد و `CARGO_BIN_EXE_engine-echo` را تنظیم می‌کند.
+- `echo_bin()` در تست ابتدا `CARGO_BIN_EXE_engine-echo` را استفاده می‌کند و fallback به `<root>/target/debug/engine-echo` را فقط برای اجرای دستی نگه داشته است.
+- `docs/structure.md` به‌روزرسانی شد.
+### تأیید
+- با target کاملاً خالی (`CARGO_TARGET_DIR=/tmp/avakit-citest4 cargo test --workspace --offline`): exit 0، `engine-echo` (`tests/echo_protocol.rs`) 13 passed، `echo_conformance` 1 passed، `engine-sdk` lib 11 passed، `engine-protocol` 7+7+6+4، `fa-text` 44، `tinyasr` 14.
+- `cargo test --offline -p engine-echo`: exit 0 (13 passed).
+- `cargo test --offline -p engine-sdk`: exit 0 (11 passed + doctest 1).

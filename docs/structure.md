@@ -138,8 +138,7 @@ multi_text/
 │   │       ├── lib.rs                # ران کردن Engine trait با پروتکل، لاگ روی stderr
 │   │       ├── engine.rs             # trait Engine { fn load(...), fn start(...), fn feed_audio(...), ... } + JobContext::is_cancelled()
 │   │       ├── runtime.rs            # threadهای reader/writer/inference (bounded channels؛ reader/writer جدا؛ cancel_flag اتمیک)
-│   │       ├── logging.rs            # log فقط روی stderr
-│   │       └── tests/
+│   │       └── logging.rs            # log فقط روی stderr
 │   └── fa-text/                      # نرمال‌ساز فارسی برای TTS
 │       ├── Cargo.toml
 │       └── src/
@@ -155,7 +154,8 @@ multi_text/
 │   ├── echo/                         # هسته نمونه برای تست protocol/conformance (هسته OCR باینا در ریپوی جدا avakit-engine-bina است)
 │   │   ├── engine.json
 │   │   ├── Cargo.toml
-│   │   └── src/main.rs
+│   │   ├── src/main.rs
+│   │   └── tests/echo_protocol.rs    # ۱۳ تست Engine Protocol v1 با spawn واقعی engine-echo (conformance 1..10 + start-before-load، EOF، invalid mode)
 │   ├── tinyasr/
 │   │   ├── engine.json
 │   │   ├── Cargo.toml
@@ -239,7 +239,7 @@ multi_text/
 - **`fa-text`**: تبدیل متن فارسی به متن گفتاری (اعداد، تاریخ شمسی، درصد، واحد پول، نیم‌فاصله) قبل از ارسال به pokka.
 
 ### Engines (همه Rust sidecar)
-- **`engines/echo`**: هسته نمونه که Protocol v1 را کامل پیاده می‌کند؛ برای تست و conformance.
+- **`engines/echo`**: هسته نمونه که Protocol v1 را کامل پیاده می‌کند؛ برای تست و conformance. تست‌های integration پروتکل (`tests/echo_protocol.rs`) در همین پکیج هستند، چون Cargo باینری `engine-echo` را برای تست‌های integration پکیج خودش می‌سازد و مسیر را در `CARGO_BIN_EXE_engine-echo` می‌گذارد (روی target خالی هم `cargo test --workspace` کار می‌کند).
 - **`engines/tinyasr`**: STT با tinyasr vendored؛ دو مدل `en-fa` و `shenava-rizeh-v1.6`.
 - **`engines/pokka`**: TTS با `pokka-core` و `PokkaFrontend`؛ مدل‌های `pokka-mini-q8` (پیش‌فرض) و `pokka-q8`؛ voice cloning با `MimiEncoder` از فایل صوتی ۲۴kHz.
 - **`engines/dpdfnet`**: Denoise با `sherpa-onnx` (`OnlineSpeechDenoiser` برای streaming و `OfflineSpeechDenoiser` برای فایل) و مدل بهینه‌شده fast-dpdfnet.
