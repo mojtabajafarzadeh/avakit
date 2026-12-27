@@ -2,6 +2,13 @@
 
 سند مرجع معماری وب‌اپ محلی آفلاین `avakit` روی Linux/WSL (Ubuntu 24.04، x86_64) با UI در مرورگر.
 
+> **ساختار دو ریپو:** هسته و API سرور (پکیج پایتون `avakit`، crateها، هسته‌های Rust و ابزارها) در ریپوی
+> [`avakit-core`](https://github.com/mojtabajafarzadeh/avakit-core) است و در این ریپو به‌صورت submodule در
+> `core/` قرار دارد؛ مسیرهای `core/python/avakit/...` در این سند به همان پکیج اشاره دارند. این ریپو فقط UI
+> (`apps/web/`) و پوستهٔ نازک اپ (`core/python/avakit_app/`) را نگه می‌دارد؛ `create_app` هسته در
+> `core/python/avakit/main.py` است و پوستهٔ اپ مسیر `/api/notices` و سرو UI را به آن اضافه می‌کند. برای
+> جزئیات مصرف core در رابط‌های دیگر `core/docs/integration.md` را ببینید.
+
 ## ۱. نمای کلی (Context)
 
 `avakit` یک وب‌اپ محلی آفلاین است (سرور روی لینوکس/WSL اجرا می‌شود و UI در مرورگر باز می‌شود) که چهار بخش پردازش محلی دارد:
@@ -19,7 +26,7 @@
 └──────────────────────────────┬─────────────────────────────────────┘│
                                │
 ┌──────────────────────────────▼─────────────────────────────────────┐
-│  Python Host (apps/server/avakit)  FastAPI + WebSocket + SQLite  │
+│  Python Host (core/python/avakit)  FastAPI + WebSocket + SQLite  │
 │  presentation ─▶ application (ports) ─▶ domain                   │
 │                    ▲                                               │
 │                    └── infrastructure (پیاده‌ساز portها)            │
@@ -42,7 +49,7 @@ engine-tinyasr  (stt)   engine-pokka (tts)   engine-dpdfnet (denoise)  engine-bi
 5. بعد از نصب مدل‌ها برنامه بدون اینترنت کار می‌کند. تنها ترافیک مجاز: دانلود مدل با کلیک کاربر.
 6. هیچ مدلی داخل git نمی‌رود.
 
-## ۳. لایه‌ها در host (`apps/server/avakit`)
+## ۳. لایه‌ها در host (`core/python/avakit`)
 
 | لایه | مسئولیت | قواعد وابستگی |
 |---|---|---|
@@ -189,7 +196,7 @@ CREATE TABLE artifacts(
 
 ### امکان‌سازی (کارت ۷، پیاده‌سازی‌شده)
 
-- پیاده‌سازی: `apps/server/avakit/infrastructure/db.py` (sqlite3، migration با `PRAGMA user_version=1`) و `apps/server/avakit/infrastructure/artifact_store.py`.
+- پیاده‌سازی: `core/python/avakit/infrastructure/db.py` (sqlite3، migration با `PRAGMA user_version=1`) و `core/python/avakit/infrastructure/artifact_store.py`.
 - جدول `artifacts` علاوه بر ستون‌های PLAN، ستون‌های افزودنی `job_id TEXT`، `size_bytes INTEGER`، `mime TEXT`، `valid INTEGER NOT NULL DEFAULT 1` دارد (همان معنای PLAN حفظ شده).
 - `id` با `uuid4().hex` ساخته می‌شود و هر id ورودی با `^[a-f0-9]{32}$` اعتبارسنجی می‌شود؛ `path`のみ با ترکیب `artifacts_dir / f"{id}.{ext}"` ساخته می‌شود (هیچ‌گاه از رشته کنترل‌نشده).
 - هر job موفق یک Artifact می‌سازد: `denoise`/`tts` → `audio` (WAV 16-bit PCM از `audio_out`، با `wave`)، `ocr`/`stt` → `text`، و برای هر kind دیگرِ موتور با خروجی متنی → `text`. `meta_json` شامل `engine_id`، `engine_kind`، `model_id`، `params`، `mime` و فیلدهای `meta` موتور (`sample_rate`، `samples`، `duration_ms`، `language`، `page_count`، `lines`، `segments`) است. `job.artifact_id` / `job.artifact_ids` در پاسخ job برمی‌گردد.
@@ -317,7 +324,7 @@ CREATE TABLE artifacts(
 
 ### امکان‌سازی (کارت ۸، پیاده‌سازی‌شده)
 
-- پیاده‌سازی: `apps/server/avakit/infrastructure/model_manager.py` (`ModelManager`، `verify_file`، `verify_stored`، `finalize_source`) و `apps/server/avakit/presentation/routers/models.py`؛ جدول `model_state` در migration 2 (`db.py`).
+- پیاده‌سازی: `core/python/avakit/infrastructure/model_manager.py` (`ModelManager`، `verify_file`، `verify_stored`، `finalize_source`) و `core/python/avakit/presentation/routers/models.py`؛ جدول `model_state` در migration 2 (`db.py`).
 - مسیر: `<data_dir>/models/<engine-id>/<model-id>/<name>`؛ هر نام از manifest با `is_safe_relative_name` و هر مسیر target با بررسی `resolve()` داخل پوشه مدل اعتبارسنجی می‌شود (symlink به بیرون رد می‌شود).
 - وضعیت هر فایل: `present` (وجود فایل)، `verified` (برابر بودن size و sha256 با manifest)، `partial_bytes` (حجم فایل `.part` برای resume)، `problem` (علت ناهمخوانی).
 - نوع فایل‌های `.gz`:

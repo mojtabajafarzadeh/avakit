@@ -1,12 +1,7 @@
-fastapi
-uvicorn
-websockets
-pydantic
-pydantic-settings
-python-multipart
-aiofiles
-httpx
-pypdfium2==5.16.0
-Pillow
+# avakit-core comes from the core/ submodule (installed first by run.sh and CI):
+#   pip install -e core/python
+# pip resolves this relative path against this file's directory (apps/server).
+-e ../../core/python
+# Test-only dependencies:
 pytest
 pytest-asyncio

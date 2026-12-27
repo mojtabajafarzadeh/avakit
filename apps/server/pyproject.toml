@@ -1,10 +1,16 @@
-[project]
-name = "avakit-server"
-version = "0.1.0"
-description = "avakit Python host: FastAPI + WebSocket + SQLite"
-requires-python = ">=3.12"
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
 
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["."]
-asyncio_mode = "auto"
+[project]
+name = "avakit-app"
+version = "0.1.0"
+description = "avakit app shell: web UI serving and app-only API routes on top of avakit-core"
+requires-python = ">=3.12"
+dependencies = ["avakit-core"]
+
+[project.urls]
+Repository = "https://github.com/mojtabajafarzadeh/avakit"
+
+[tool.setuptools.packages.find]
+include = ["avakit_app*"]

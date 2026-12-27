@@ -1,9 +1,7 @@
-target/
 __pycache__/
 *.pyc
 .pytest_cache/
 node_modules/
 .venv/
-# Compiled engine binaries copied into engine folders for local runs
-engines/*/engine-*
+*.egg-info/
 dist/

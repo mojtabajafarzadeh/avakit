@@ -7,10 +7,15 @@ on:
 
 jobs:
   rust:
-    name: Rust (fmt, clippy, test)
+    name: Core Rust (fmt, clippy, test)
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -52,22 +57,30 @@ jobs:
           cargo test --workspace
 
   python:
-    name: Python host (pytest)
+    name: Python (core + app tests)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      # The echo engine used by the API tests is built from source by the test fixtures.
       - uses: dtolnay/rust-toolchain@stable
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Install Python deps
-        run: pip install -r apps/server/requirements.txt
+        run: |
+          pip install -r core/python/requirements.txt
+          pip install -e core/python
+          pip install -e apps/server
       - name: Build echo engine (fetches crates)
+        working-directory: core
         run: cargo build -p engine-echo
-      - name: pytest
+      - name: Core tests
+        working-directory: core/python
+        run: python3 -m pytest -q
+      - name: App tests
         run: python3 -m pytest -q
 
   web:
@@ -78,6 +91,8 @@ jobs:
         working-directory: apps/web
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
