@@ -372,7 +372,15 @@ class ModelManager:
         self._verify_cache: dict[
             str,
             tuple[
-                tuple[int, int, str | None, str | None, str | None, int | None],
+                tuple[
+                    int,
+                    int,
+                    str | None,
+                    str | None,
+                    str | None,
+                    int | None,
+                    int | None,
+                ],
                 bool,
                 str | None,
                 str | None,
@@ -392,6 +400,7 @@ class ModelManager:
             spec.uncompressed_sha256,
             spec.git_sha1,
             spec.size,
+            spec.uncompressed_size,
         )
         cached = self._verify_cache.get(str(path))
         if cached is not None and cached[0] == key:
@@ -420,6 +429,7 @@ class ModelManager:
             spec.uncompressed_sha256,
             spec.git_sha1,
             spec.size,
+            spec.uncompressed_size,
         )
         self._verify_cache[str(path)] = (key, True, digest, None)
 
@@ -1167,7 +1177,19 @@ class ModelManager:
                 if target_dir.exists():
                     shutil.rmtree(old, ignore_errors=True)
                     os.replace(target_dir, old)
-                    os.replace(stage, target_dir)
+                    try:
+                        os.replace(stage, target_dir)
+                    except BaseException:
+                        # The swap failed: put the previous model back so it is not lost in
+                        # `.old`; the outer handler removes the staged directory.
+                        try:
+                            if old.exists() and not target_dir.exists():
+                                os.replace(old, target_dir)
+                        except OSError:
+                            log.exception(
+                                "could not restore previous model %s from %s", target_dir, old
+                            )
+                        raise
                     shutil.rmtree(old, ignore_errors=True)
                 else:
                     os.replace(stage, target_dir)
@@ -1357,7 +1379,9 @@ class ModelManager:
             )
         part = self._part_path(target)
         attempts = max(1, int(self.download_attempts))
+        resumed_416 = False
         for attempt in range(1, attempts + 1):
+            resumed_416 = False
             existing = part.stat().st_size if part.is_file() else 0
             if fspec.size is not None and existing > fspec.size:
                 part.unlink()
@@ -1396,8 +1420,9 @@ class ModelManager:
                                 if on_progress is not None:
                                     on_progress(written)
                     elif resp.status_code == 416 and existing > 0:
-                        # Already complete on disk: verify below.
-                        pass
+                        # Already complete on disk: verify below. If verification fails the
+                        # `.part` is removed so the next download does not loop on 416.
+                        resumed_416 = True
                     elif resp.status_code == 404:
                         raise DomainError(
                             ErrorCode.MODEL_NOT_FOUND, f"file not found on server (404): {fspec.name}"
@@ -1438,11 +1463,11 @@ class ModelManager:
         try:
             digest = finalize_source(part, target, fspec)
         except DomainError:
-            # Keep the .part only when it is a short transfer that may be resumable;
-            # a hash mismatch on a complete size means the content is wrong: delete it.
+            # Keep the .part only when it is a short transfer that may be resumable. A hash
+            # mismatch on a complete file (or with an unknown expected size, where a Range
+            # resume of the full file would get 416 forever) deletes it.
             part_size = part.stat().st_size if part.is_file() else 0
-            expected = fspec.size if fspec.uncompressed_sha256 is None else max(fspec.size or 0, 0)
-            if expected is not None and part_size >= expected:
+            if resumed_416 or fspec.size is None or part_size >= fspec.size:
                 part.unlink(missing_ok=True)
             raise
         self._cache_verified(target, fspec, digest)

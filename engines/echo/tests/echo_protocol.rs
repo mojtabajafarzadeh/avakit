@@ -644,3 +644,54 @@ fn extra_invalid_mode() {
     }
     assert!(e.shutdown().success());
 }
+
+// Extra: a non-fatal callback error is the job's single terminal message; the job closes (the
+// next `start` is not `busy`) and leftover inputs of the failed job are dropped silently.
+#[test]
+fn extra_callback_error_closes_job() {
+    let mut e = Engine::spawn();
+    e.expect_hello();
+    e.load();
+    e.send(&Message::Start {
+        job_id: "jerr".into(),
+        params: serde_json::json!({}),
+    });
+    // A malformed `text_in` payload fails inside the runtime's `text` step (fatal: false).
+    e.send(&Message::TextIn {
+        job_id: "jerr".into(),
+        lang: Some("fa".into()),
+        payload: b"not json".to_vec(),
+    });
+    match e.recv_msg() {
+        Message::Error { job_id, code, fatal, .. } => {
+            assert_eq!(job_id.as_deref(), Some("jerr"));
+            assert_eq!(code, "invalid_input");
+            assert!(!fatal);
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    // Leftover input of the failed job must not produce an `invalid_state` error.
+    e.send(&Message::End {
+        job_id: "jerr".into(),
+    });
+    e.send(&Message::Start {
+        job_id: "jnext".into(),
+        params: serde_json::json!({}),
+    });
+    e.send(&text_msg("jnext", "خوب"));
+    e.send(&Message::End {
+        job_id: "jnext".into(),
+    });
+    loop {
+        match e.recv_msg() {
+            Message::Done { job_id } => {
+                assert_eq!(job_id, "jnext");
+                break;
+            }
+            Message::Partial { job_id, .. } => assert_eq!(job_id, "jnext"),
+            Message::Result { job_id, .. } => assert_eq!(job_id, "jnext"),
+            other => panic!("unexpected message after callback error: {other:?}"),
+        }
+    }
+    assert!(e.shutdown().success());
+}

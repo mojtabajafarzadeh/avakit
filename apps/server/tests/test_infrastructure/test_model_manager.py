@@ -310,6 +310,52 @@ def test_download_hash_mismatch_deletes_complete_part(mgr):
         assert not mgr.file_path("eng1", "m1", "m.bin").exists()
 
 
+def test_download_416_with_wrong_part_removes_part(mgr):
+    data = b"H" * 4000
+    wrong = b"I" * 4000
+    with _RangeHTTPServer({"m.bin": data}) as srv:
+        desc = _descriptor(
+            [{"name": "m.bin", "url": f"{srv.base}/m.bin", "sha256": _sha(data), "size": len(data)}]
+        )
+        part = mgr.file_path("eng1", "m1", "m.bin").with_name("m.bin.part")
+        part.parent.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(wrong)
+        with pytest.raises(DomainError) as ei:
+            asyncio.run(mgr.download_model(desc, "m1"))
+        assert ei.value.code == ErrorCode.MODEL_LOAD_FAILED
+        assert srv.requests == [{"path": "/m.bin", "range": "bytes=4000-"}]
+        # The stale .part is removed so the next download does not loop on HTTP 416.
+        assert not part.exists()
+
+
+def test_verify_cache_invalidated_when_uncompressed_size_changes(mgr):
+    from avakit.domain.engine import ModelFile
+
+    raw = b"TZF3" + b"x" * 100
+    gz = gzip.compress(raw)
+    target = mgr.file_path("eng1", "m1", "en-fa.tzf.gz")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(gz)
+    good = ModelFile(
+        name="en-fa.tzf.gz",
+        sha256=_sha(gz),
+        size=len(gz),
+        uncompressed_sha256=_sha(raw),
+        uncompressed_size=len(raw),
+    )
+    ok, _, problem = mgr._verify_cached(target, good)
+    assert ok, problem
+    bad = ModelFile(
+        name="en-fa.tzf.gz",
+        sha256=_sha(gz),
+        size=len(gz),
+        uncompressed_sha256=_sha(raw),
+        uncompressed_size=len(raw) + 1,
+    )
+    ok, _, problem = mgr._verify_cached(target, bad)
+    assert not ok and "uncompressed size" in (problem or "")
+
+
 def test_download_404_model_not_found(mgr):
     with _RangeHTTPServer({}) as srv:
         desc = _descriptor(

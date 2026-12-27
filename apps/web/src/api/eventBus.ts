@@ -31,18 +31,23 @@ function ensureSocket(): void {
   if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
     return;
   }
+  let s: WebSocket;
   try {
-    socket = new WebSocket(wsUrl());
+    s = new WebSocket(wsUrl());
   } catch {
     scheduleReconnect();
     return;
   }
+  socket = s;
   openedOnce = true;
-  socket.onopen = () => {
+  s.onopen = () => {
+    if (socket !== s) return;
     connected = true;
     notifyStatus();
   };
-  socket.onclose = (e: CloseEvent) => {
+  s.onclose = (e: CloseEvent) => {
+    // A socket that was already replaced (e.g. by resetEventBus) must not clear the new one.
+    if (socket !== s) return;
     connected = false;
     socket = null;
     notifyStatus();
@@ -50,10 +55,10 @@ function ensureSocket(): void {
     if (e.code === 4401 || !getToken()) return;
     scheduleReconnect();
   };
-  socket.onerror = () => {
+  s.onerror = () => {
     // onclose follows and triggers reconnect
   };
-  socket.onmessage = (e) => {
+  s.onmessage = (e) => {
     let ev: JobEvent;
     try {
       ev = JSON.parse(String(e.data)) as JobEvent;

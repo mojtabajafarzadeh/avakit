@@ -164,6 +164,33 @@ class AppState:
             except (asyncio.CancelledError, Exception):
                 pass
 
+    async def shutdown(self) -> None:
+        """Stop running work and engine processes so server shutdown cannot hang.
+
+        Every job is asked to cancel; tasks that do not finish in a short grace period are
+        cancelled. The supervisor gets a chance to shut engines down cleanly, then all
+        remaining engine processes are killed without waiting on engine locks.
+        """
+        for ev in list(self.job_cancel.values()):
+            ev.set()
+        job_tasks = [t for t in list(self.job_tasks.values()) if not t.done()]
+        if job_tasks:
+            _done, pending = await asyncio.wait(job_tasks, timeout=3.0)
+            for t in pending:
+                t.cancel()
+            if pending:
+                await asyncio.wait(pending, timeout=2.0)
+        model_tasks = [t for t in list(self.model_tasks.values()) if not t.done()]
+        for t in model_tasks:
+            t.cancel()
+        if model_tasks:
+            await asyncio.wait(model_tasks, timeout=2.0)
+        try:
+            await asyncio.wait_for(self.supervisor.shutdown_all(), timeout=3.0)
+        except (asyncio.TimeoutError, Exception):  # noqa: BLE001
+            pass
+        await self.supervisor.force_shutdown_all()
+
     def close(self) -> None:
         if not self._closed:
             self._closed = True

@@ -285,8 +285,9 @@ fn run_inference<E: Engine>(
 
     let mut state = State::Starting;
     let mut job: Option<JobContext> = None;
-    // job_id of the job that was just closed by cancel: remaining queued inputs for it are
-    // dropped silently (docs/protocol.md §5.2) instead of producing invalid_state errors.
+    // job_id of a job that was just closed by cancel or by an error: remaining queued inputs
+    // for it are dropped silently (docs/protocol.md §5.2) instead of producing invalid_state
+    // errors outside a job.
     let mut cancelled_job: Option<String> = None;
 
     while let Ok(item) = in_rx.recv() {
@@ -297,8 +298,15 @@ fn run_inference<E: Engine>(
                 message,
                 fatal,
             } => {
-                // Attribute protocol errors to the active job if there is one.
+                // Attribute protocol errors to the active job if there is one. Every `error`
+                // with a job_id is that job's single terminal message (docs/protocol.md §4), so
+                // the job is closed here: leaving it active made the next `start` fail `busy`.
                 let job_id = job.as_ref().map(|j| j.job_id.clone());
+                if let Some(jid) = &job_id {
+                    cancelled_job = Some(jid.clone());
+                    clear_cancel(shared);
+                    job = None;
+                }
                 send(
                     &shared.out,
                     Message::Error {
@@ -425,6 +433,9 @@ fn run_inference<E: Engine>(
                             let fatal = err.fatal;
                             emit_callback_error(&shared.out, Some(&ctx.job_id), err);
                             clear_cancel(shared);
+                            // Drop queued inputs of this job instead of answering them with
+                            // `invalid_state` outside a job.
+                            cancelled_job = Some(ctx.job_id.clone());
                             if fatal {
                                 break;
                             }
@@ -522,14 +533,13 @@ fn run_inference<E: Engine>(
                     }
                     Err(err) => {
                         let fatal = err.fatal;
+                        // Every `error` is the job's single terminal message (docs/protocol.md
+                        // §4: error(fatal:false) -> Loaded), including a non-end callback error;
+                        // keeping the job open made the next `start` fail with `busy`.
                         emit_callback_error(&shared.out, Some(&ctx.job_id), err);
-                        if is_end || fatal {
-                            // An error in `end` (or a fatal error) closes the job. For non-end
-                            // callbacks, non-fatal errors keep the job open so the caller may
-                            // retry/continue, matching `error(fatal:false) -> Loaded/Running`.
-                            clear_cancel(shared);
-                            job = None;
-                        }
+                        clear_cancel(shared);
+                        cancelled_job = Some(ctx.job_id.clone());
+                        job = None;
                         if fatal {
                             break;
                         }

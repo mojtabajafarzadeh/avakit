@@ -56,7 +56,7 @@ def create_app(
             yield
         finally:
             await state.stop_background()
-            await state.supervisor.shutdown_all()
+            await state.shutdown()
             state.close()
 
     app = FastAPI(title="avakit", version="0.1.0", lifespan=lifespan)

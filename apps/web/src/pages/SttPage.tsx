@@ -55,18 +55,31 @@ export default function SttPage() {
     return () => window.clearInterval(id);
   }, [mic.phase]);
 
-  // Fetch the final job once the mic session closed (the job may have been produced after
-  // the last job event we saw).
+  // Fetch the job once the mic session closed (the job may have been produced after the last
+  // job event we saw), and keep polling while it is still running: closing the socket must not
+  // freeze the UI while the host finishes a long recording.
   useEffect(() => {
     if (mic.phase !== 'closed' || mic.job || !mic.jobId) return;
+    const jobId = mic.jobId;
     let cancelled = false;
-    getJob(mic.jobId)
-      .then((j) => {
-        if (!cancelled) setMicJob(j);
-      })
-      .catch(() => undefined);
+    let timer: number | null = null;
+    const load = () => {
+      getJob(jobId)
+        .then((j) => {
+          if (cancelled) return;
+          setMicJob(j);
+          if (j.status === 'queued' || j.status === 'running') {
+            timer = window.setTimeout(load, 1000);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) timer = window.setTimeout(load, 2000);
+        });
+    };
+    void load();
     return () => {
       cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
     };
   }, [mic.phase, mic.job, mic.jobId]);
 
@@ -122,9 +135,14 @@ export default function SttPage() {
     setEdited(null);
     const p: Record<string, unknown> = cleanParams(params);
     // The microphone language preference from /settings applies to engines that declare a
-    // `language` parameter. The capture rate is negotiated with the engine by the host.
-    if (sel.engine.params.language && micSettings.mic_language) {
-      p.language = micSettings.mic_language;
+    // `language` parameter only while the form still has the manifest default; a language the
+    // user picked in the form wins. The capture rate is negotiated with the engine by the host.
+    const langSchema = sel.engine.params.language;
+    if (langSchema && micSettings.mic_language) {
+      const def = langSchema.default;
+      const atDefault =
+        params.language === undefined || (def !== undefined && params.language === def);
+      if (atDefault) p.language = micSettings.mic_language;
     }
     await mic.start({
       engine_id: sel.engine.id,

@@ -222,6 +222,18 @@ class Supervisor:
         for engine_id in list(self._processes):
             await self.shutdown(engine_id)
 
+    async def force_shutdown_all(self) -> None:
+        """Kill every engine process without waiting on `engine_lock`.
+
+        Used at server shutdown: a job that is still holding an engine lock must not keep the
+        process from exiting. Safe to call after `shutdown_all` to clean up leftovers.
+        """
+        for ep in list(self._processes.values()):
+            try:
+                await self._close(ep)
+            except Exception:  # noqa: BLE001
+                log.exception("force shutdown of engine %s failed", ep.descriptor.id)
+
     async def kill(self, engine_id: str) -> None:
         async with self.engine_lock(engine_id):
             ep = self._processes.get(engine_id)
@@ -519,25 +531,25 @@ class Supervisor:
         live_stats = {"chunks": 0, "bytes": 0, "dropped_bytes": 0}
 
         async def _send_live(ep_ref: EngineProcess, header: dict[str, Any], chunk: bytes) -> bool:
-            """Send one live audio frame with SEND_TIMEOUT backpressure. Returns False to stop."""
-            deadline = time.monotonic() + self.send_timeout
-            while True:
-                if cancel_event is not None and cancel_event.is_set():
-                    return False
-                try:
-                    await self.send(ep_ref, header, chunk, timeout=0.25)
-                    live_stats["chunks"] += 1
-                    live_stats["bytes"] += len(chunk)
-                    return True
-                except EngineCrashedError:
+            """Send one live audio frame with SEND_TIMEOUT backpressure. Returns False to stop.
+
+            A timed-out `send` leaves the frame in the StreamWriter buffer, so it is never
+            retried (re-sending would duplicate audio); the timeout sets `overflow` directly.
+            """
+            if cancel_event is not None and cancel_event.is_set():
+                return False
+            try:
+                await self.send(ep_ref, header, chunk, timeout=self.send_timeout)
+            except EngineCrashedError:
+                raise
+            except DomainError as e:
+                if e.code != ErrorCode.TIMEOUT:
                     raise
-                except DomainError as e:
-                    if e.code != ErrorCode.TIMEOUT:
-                        raise
-                if time.monotonic() >= deadline:
-                    overflow.set()
-                    return False
-                await asyncio.sleep(0.01)
+                overflow.set()
+                return False
+            live_stats["chunks"] += 1
+            live_stats["bytes"] += len(chunk)
+            return True
 
         async def send_inputs() -> None:
             for item in inputs:
@@ -657,11 +669,15 @@ class Supervisor:
                     timeout = max(0.0, cancel_deadline - time.monotonic())
                     if timeout <= 0.0:
                         if overflow.is_set():
+                            # The engine ignored cancel while we were overflowing: its read is
+                            # still pending, so close the process before dropping the job (the
+                            # next job gets a fresh engine instead of a busy one).
+                            await self._close(ep)
                             terminal = {
                                 "status": "error",
                                 "error_code": ErrorCode.AUDIO_OVERFLOW.value,
                                 "error_message": "audio input could not be delivered in time (engine is slower than real time)",
-                                "fatal": False,
+                                "fatal": True,
                             }
                             break
                         raise DomainError(
@@ -695,11 +711,14 @@ class Supervisor:
                 if not done:
                     # Timed out waiting for the engine while a cancel deadline was armed.
                     if overflow.is_set():
+                        # Same as above: a persistent read is still pending on an engine that
+                        # ignored cancel, so close it rather than leaving it busy.
+                        await self._close(ep)
                         terminal = {
                             "status": "error",
                             "error_code": ErrorCode.AUDIO_OVERFLOW.value,
                             "error_message": "audio input could not be delivered in time (engine is slower than real time)",
-                            "fatal": False,
+                            "fatal": True,
                         }
                         break
                     raise DomainError(
@@ -930,6 +949,8 @@ def _engine_env() -> dict[str, str]:
         "RAYON_NUM_THREADS",
         # Documented escape hatch for CPUs without AVX2 (crates/engine-sdk/src/cpu.rs).
         "AVAKIT_ALLOW_NO_AVX2",
+        # bina: run the two detector branches sequentially (engines/bina/src/main.rs).
+        "BINA_SEQUENTIAL",
     ):
         if key in os.environ:
             env[key] = os.environ[key]

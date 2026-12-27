@@ -125,8 +125,9 @@ export async function startMicCapture(opts: MicCaptureOptions): Promise<MicCaptu
       const devices = await navigator.mediaDevices.enumerateDevices();
       const match = devices.find((d) => d.kind === 'audioinput' && d.label === opts.deviceLabel);
       if (match) {
-        for (const t of stream.getTracks()) t.stop();
-        stream = await navigator.mediaDevices.getUserMedia({
+        // Open the preferred device before stopping the first stream: if opening it fails,
+        // the catch below keeps a working stream instead of a stopped one.
+        const preferred = await navigator.mediaDevices.getUserMedia({
           audio: {
             deviceId: { exact: match.deviceId },
             channelCount: 1,
@@ -135,6 +136,8 @@ export async function startMicCapture(opts: MicCaptureOptions): Promise<MicCaptu
             autoGainControl: false,
           },
         });
+        for (const t of stream.getTracks()) t.stop();
+        stream = preferred;
       }
     } catch {
       // keep the first stream

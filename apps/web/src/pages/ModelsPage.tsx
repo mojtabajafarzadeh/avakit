@@ -385,9 +385,9 @@ export default function ModelsPage() {
     const partial = m.files.reduce((s, f) => s + f.partial_bytes, 0);
     const src = sourceBadge(m);
     const usage = usageType(m.commercial_use);
-    // While a download is active the live progress is: completed bytes recorded by the
-    // host + the current file's `.part` size (updated on every status poll).
-    const downloadedBytes = Math.min(m.total_bytes, (m.state.downloaded_bytes ?? 0) + partial);
+    // `state.downloaded_bytes` already includes the bytes of the file being downloaded (written
+    // by the host's progress reporter); adding `partial_bytes` again counted them twice.
+    const downloadedBytes = Math.min(m.total_bytes, m.state.downloaded_bytes ?? 0);
     const downloadPercent =
       m.total_bytes > 0 ? Math.min(100, (downloadedBytes / m.total_bytes) * 100) : 0;
     return (

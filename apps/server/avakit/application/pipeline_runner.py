@@ -88,7 +88,14 @@ async def run_pipeline(
                 "error_message": None,
             }
             rec["steps"].append(step_rec)
-            publish({"event": "pipeline://step", "run_id": run_id, "step": step_rec})
+            publish(
+                {
+                    "event": "pipeline://step",
+                    "run_id": run_id,
+                    "pipeline_id": rec.get("pipeline_id"),
+                    "step": step_rec,
+                }
+            )
             if rec.get("cancel"):
                 step_rec["status"] = "cancelled"
                 rec["status"] = "cancelled"
@@ -121,7 +128,14 @@ async def run_pipeline(
             step_rec["status"] = "running"
             step_rec["model_id"] = job.model_id
             rec["current_job_id"] = job.id
-            publish({"event": "pipeline://step", "run_id": run_id, "step": step_rec})
+            publish(
+                {
+                    "event": "pipeline://step",
+                    "run_id": run_id,
+                    "pipeline_id": rec.get("pipeline_id"),
+                    "step": step_rec,
+                }
+            )
             task = state.job_tasks.get(job.id)
             if task is not None:
                 try:
@@ -138,17 +152,38 @@ async def run_pipeline(
                 rec["artifacts"].append(job.artifact_id)
                 parent_artifact_id = job.artifact_id
                 step_inputs = [{"artifact_id": job.artifact_id}]
-                publish({"event": "pipeline://step", "run_id": run_id, "step": step_rec})
+                publish(
+                    {
+                        "event": "pipeline://step",
+                        "run_id": run_id,
+                        "pipeline_id": rec.get("pipeline_id"),
+                        "step": step_rec,
+                    }
+                )
                 continue
             if job.status == JobStatus.CANCELLED:
                 rec["status"] = "cancelled"
-                publish({"event": "pipeline://step", "run_id": run_id, "step": step_rec})
+                publish(
+                    {
+                        "event": "pipeline://step",
+                        "run_id": run_id,
+                        "pipeline_id": rec.get("pipeline_id"),
+                        "step": step_rec,
+                    }
+                )
                 break
             rec["status"] = "error"
             rec["error_step"] = idx
             rec["error_code"] = job.error_code or ErrorCode.INTERNAL.value
             rec["error_message"] = job.error_message or "step failed"
-            publish({"event": "pipeline://step", "run_id": run_id, "step": step_rec})
+            publish(
+                {
+                    "event": "pipeline://step",
+                    "run_id": run_id,
+                    "pipeline_id": rec.get("pipeline_id"),
+                    "step": step_rec,
+                }
+            )
             break
         else:
             rec["status"] = "done"

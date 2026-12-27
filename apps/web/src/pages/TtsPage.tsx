@@ -1,6 +1,6 @@
 // /tts — text to speech with streaming playback (starts before generation ends), WAV
 // output, download and send-to (PLAN card 14).
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { artifactMediaUrl } from '../api/artifacts';
 import Layout from '../components/Layout';
 import LibraryPicker from '../components/LibraryPicker';
@@ -101,7 +101,13 @@ export default function TtsPage() {
     stream.reset();
   }
 
-  const wavBlob = streamTerminal ? audio.wavBlob() : null;
+  // Build the WAV blob once per finished job: creating it on every render (e.g. while typing
+  // or copying) would give AudioPlayer a new `src` and reset playback.
+  const streamJobId = streamJob?.id ?? null;
+  const wavBlob = useMemo(
+    () => (streamTerminal && streamJobId ? audio.wavBlob() : null),
+    [streamTerminal, streamJobId, audio.wavBlob],
+  );
   const liveCount = audio.receivedSamples;
 
   return (

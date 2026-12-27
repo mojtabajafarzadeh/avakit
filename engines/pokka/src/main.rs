@@ -150,6 +150,9 @@ impl Engine for PokkaEngine {
         self.model = Some(model);
         self.frontend = Some(frontend);
         self.bundle_dir = bundle;
+        // The Mimi encoder is tied to the previous bundle's weights; reload it lazily on the
+        // next voice-cloning job instead of reusing it with the new model.
+        self.mimi = None;
         self.threads = threads;
         self.q8_flow = q8_flow;
         Ok(())

@@ -237,7 +237,7 @@ host یک event loop asyncio است (FastAPI/Uvicorn). برای هر هسته ی
 1. **نوشتن (stdin)**: هر `send` یک frame را کامل می‌نویسد و سپس با مهلت `SEND_TIMEOUT = 5s` منتظر `drain()` می‌ماند. `send_inputs` یک تسک جدا در همان loop است که ورودی‌ها را پشت سر هم می‌فرستد و در پایان `end`:
    - `audio_in` به فریم‌های ≤ ۱۰۰ms شکسته می‌شود (بخش ۳.۱)؛
    - `text_in` بزرگ‌تر از ۸MB روی مرز کاراکتر UTF-8 به چند frame تقسیم می‌شود (بخش ۳.۵)؛
-   - ورودی زنده (میکروفون) از یک `asyncio.Queue` با backpressure خوانده می‌شود. اگر ارسال یک frame بیش از `SEND_TIMEOUT` طول بکشد، `overflow` اعلام می‌شود، تسک ورودی تمام می‌شود و job با `error` و `code: "audio_overflow"` پایانی می‌یابد (متن partial از دست نمی‌رود).
+   - ورودی زنده (میکروفون) از یک `asyncio.Queue` با backpressure خوانده می‌شود. اگر ارسال یک frame بیش از `SEND_TIMEOUT` طول بکشد، `overflow` اعلام می‌شود، تسک ورودی تمام می‌شود و job با `error` و `code: "audio_overflow"` پایانی می‌یابد (متن partial از دست نمی‌رود). frame timeoutشده دوباره فرستاده نمی‌شود؛ اگر هسته تا پایان مهلت `CANCEL_TIMEOUT` پایانی نفرستد، پروسه بسته (kill) می‌شود تا خواندن معلقی روی پروسهٔ reuseشده نماند.
 2. **خواندن (stdout)**: حلقه `_run_job` یک `recv` پایدار (یک تسک `read_frame`) دارد و با `asyncio.wait` هم‌زمان روی سه چیز منتظر می‌ماند: فریم بعدی هسته، پایان/خطای تسک ورودی، و `cancel_event` (یا `overflow`). `read_frame` هرگز وسط frame cancel نمی‌شود؛ فقط `timeout` می‌خورد تا ترتیب frameها نشکند.
 3. **اولویت `cancel`**: به‌محض `cancel_event.set()` حلقه بدون انتظار برای frame بعدی بیدار می‌شود، `cancel` را می‌فرستد و `cancel_deadline = now + CANCEL_TIMEOUT_S` (۵ ثانیه) را روی همان انتظار اعمال می‌کند. اگر هسته تا پایان مهلت پیام پایانی نفرستد، پروسه kill (و در صورت نیاز restart) می‌شود و job با `timeout` پایانی می‌یابد. `cancel` پس از حداکثر یک frame در حال نوشتن به stdin می‌رسد، چون ارسال ورودی و cancel در همان loop و بدون بلوکه‌شدن پیش می‌روند.
 4. **خطای تسک ورودی**: اگر ارسال ورودی شکست بخورد (pipe بسته، frame خیلی بزرگ و…)، خطا در همان حلقه خواندن دیده می‌شود، هسته بسته می‌شود تا job بعدی از پروسه سالم شروع کند و job با `error`/`protocol_error` پایانی می‌یابد؛ هیچ‌گاه منتظر پاسخ هسته‌ای که دیگر نمی‌آید نمی‌ماند.
@@ -262,7 +262,7 @@ host یک event loop asyncio است (FastAPI/Uvicorn). برای هر هسته ی
 
 **خواندن `cancel` حین پردازش:**
 - inference thread در هر مرز واحد پردازش `ctx.is_cancelled()` را چک می‌کند: در STT هر chunk صوتی/کلمه، در TTS هر جمله/چانک، در Denoise هر chunk، در OCR هر دسته خط/خط. پیاده‌سازی `Engine` باید با `is_cancelled() == true` از callback برگردد.
-- SDK پس از برگشت callback، اگر job لغو شده باشد، پیام‌های ورودی باقی‌مانده همان `job_id` را دور می‌ریزد، `cancelled` می‌فرستد و به Loaded برمی‌گردد.
+- SDK پس از برگشت callback، اگر job لغو شده باشد، پیام‌های ورودی باقی‌مانده همان `job_id` را دور می‌ریزد، `cancelled` می‌فرستد و به Loaded برمی‌گردد. هر `error` با `job_id` نیز پایانی همان job است و job بسته می‌شود؛ ورودی‌های باقی‌ماندهٔ آن job بی‌صدا حذف می‌شوند تا `start` بعدی `busy` نگیرد.
 - مهلت: هسته باید در حداکثر ۵ ثانیه `cancelled` بفرستد؛ در غیر این صورت host پروسه را kill و restart می‌کند و job را با `error`/`timeout` پایانی می‌کند.
 
 ## ۶. کدهای خطا (`error.code`)

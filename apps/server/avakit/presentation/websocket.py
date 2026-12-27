@@ -215,15 +215,17 @@ async def ws_mic(ws: WebSocket):
                     q.put_nowait(None)
                 except asyncio.QueueFull:
                     pass
-            # wait for the job to reach a terminal state (bounded)
+            # Wait for the job's real terminal state: a long recording must not be cut off
+            # after load_timeout just because the socket closed. The job keeps running in the
+            # background and its events still reach /ws subscribers.
             if job is not None and not terminal_ev.is_set():
                 task = state.job_tasks.get(job_id or "")
                 if task is not None:
                     try:
-                        await asyncio.wait_for(asyncio.shield(task), timeout=state.settings.load_timeout)
-                    except (asyncio.TimeoutError, asyncio.CancelledError):
+                        await asyncio.shield(task)
+                    except Exception:  # noqa: BLE001
                         pass
-            if not terminal_ev.is_set():
+            if not terminal_ev.is_set() and not fwd_task.done():
                 try:
                     await asyncio.wait_for(terminal_ev.wait(), timeout=5.0)
                 except asyncio.TimeoutError:

@@ -65,16 +65,30 @@ export default function DenoisePage() {
     return () => window.clearInterval(id);
   }, [mic.phase]);
 
+  // Fetch the job once the mic session closed and keep polling while it is still running:
+  // closing the socket must not freeze the UI while the host finishes a long recording.
   useEffect(() => {
     if (mic.phase !== 'closed' || mic.job || !mic.jobId) return;
+    const jobId = mic.jobId;
     let cancelled = false;
-    getJob(mic.jobId)
-      .then((j) => {
-        if (!cancelled) setMicJob(j);
-      })
-      .catch(() => undefined);
+    let timer: number | null = null;
+    const load = () => {
+      getJob(jobId)
+        .then((j) => {
+          if (cancelled) return;
+          setMicJob(j);
+          if (j.status === 'queued' || j.status === 'running') {
+            timer = window.setTimeout(load, 1000);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) timer = window.setTimeout(load, 2000);
+        });
+    };
+    void load();
     return () => {
       cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
     };
   }, [mic.phase, mic.job, mic.jobId]);
 

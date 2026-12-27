@@ -64,12 +64,19 @@ impl Default for DpdfnetEngine {
 
 fn find_model(dir: &Path, model_id: &str) -> Option<std::path::PathBuf> {
     // Only the declared names are accepted: falling back to "any .onnx in the directory"
-    // could silently load the wrong model.
-    let candidates = [
-        dir.join(format!("{model_id}.onnx")),
-        dir.join("dpdfnet_baseline.onnx"),
-    ];
-    candidates.into_iter().find(|c| c.is_file())
+    // could silently load the wrong model. `dpdfnet_baseline.onnx` is the file of the manifest
+    // model `baseline` only; any other model id must provide `<model_id>.onnx`.
+    let candidate = dir.join(format!("{model_id}.onnx"));
+    if candidate.is_file() {
+        return Some(candidate);
+    }
+    if model_id == "baseline" {
+        let baseline = dir.join("dpdfnet_baseline.onnx");
+        if baseline.is_file() {
+            return Some(baseline);
+        }
+    }
+    None
 }
 
 impl Engine for DpdfnetEngine {
@@ -91,12 +98,14 @@ impl Engine for DpdfnetEngine {
             ));
         }
         let model_path = find_model(dir, ctx.model_id).ok_or_else(|| {
+            let expected = if ctx.model_id == "baseline" {
+                "dpdfnet_baseline.onnx".to_string()
+            } else {
+                format!("{}.onnx", ctx.model_id)
+            };
             EngineError::new(
                 "model_not_found",
-                format!(
-                    "no `{}.onnx` or `dpdfnet_baseline.onnx` in {}",
-                    ctx.model_id, ctx.model_dir
-                ),
+                format!("no `{expected}` in {}", ctx.model_dir),
             )
         })?;
         let threads = ctx

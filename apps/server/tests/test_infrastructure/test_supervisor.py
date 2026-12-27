@@ -378,3 +378,117 @@ def test_cancel_timeout_when_engine_ignores_cancel(tmp_path):
         await sup.kill("stuck")
 
     asyncio.run(go())
+
+
+def test_engine_env_passes_bina_sequential(monkeypatch):
+    from avakit.infrastructure.supervisor import _engine_env
+
+    monkeypatch.setenv("BINA_SEQUENTIAL", "1")
+    assert _engine_env().get("BINA_SEQUENTIAL") == "1"
+
+
+_SLOW_ENGINE = """#!/usr/bin/env python3
+import json, struct, sys, time
+
+
+def send(header):
+    h = json.dumps(header).encode()
+    sys.stdout.buffer.write(struct.pack("<II", len(h), 0) + h)
+    sys.stdout.buffer.flush()
+
+
+def read():
+    prefix = sys.stdin.buffer.read(8)
+    if len(prefix) < 8:
+        return None
+    hl, pl = struct.unpack("<II", prefix)
+    header = json.loads(sys.stdin.buffer.read(hl).decode())
+    if pl:
+        sys.stdin.buffer.read(pl)
+    return header
+
+
+send({"type": "hello", "protocol": 1, "id": "slow", "version": "0.1.0"})
+while True:
+    msg = read()
+    if msg is None:
+        break
+    if msg["type"] == "load":
+        send({"type": "ready"})
+    elif msg["type"] == "start":
+        block = msg.get("params", {}).get("block_ms", 0)
+        if block:
+            # Do not read stdin while blocked: the host pipe fills and live sends time out.
+            time.sleep(block / 1000.0)
+    elif msg["type"] == "end":
+        jid = msg["job_id"]
+        payload = json.dumps({"text": "ok", "segments": [], "lines": [], "meta": {}}).encode()
+        h = json.dumps({"type": "result", "job_id": jid, "chunk": 0, "final": True}).encode()
+        sys.stdout.buffer.write(struct.pack("<II", len(h), len(payload)) + h + payload)
+        sys.stdout.buffer.flush()
+        send({"type": "done", "job_id": jid})
+    elif msg["type"] == "shutdown":
+        break
+"""
+
+
+def test_live_overflow_closes_unresponsive_engine_and_next_job_works(tmp_path):
+    """When live sends overflow and the engine ignores cancel, the engine is closed (no pending
+    read left on a reused process) and the next job starts a fresh engine that works."""
+    engine_dir = tmp_path / "engines" / "slow"
+    engine_dir.mkdir(parents=True)
+    manifest = {
+        "protocol": 1,
+        "id": "slow",
+        "version": "0.1.0",
+        "kind": "stt",
+        "exec": "engine-slow",
+        "accepts": [{"type": "audio", "rate": 16000, "channels": 1}],
+    }
+    (engine_dir / "engine.json").write_text(json.dumps(manifest), encoding="utf-8")
+    exe = engine_dir / "engine-slow"
+    exe.write_text(_SLOW_ENGINE, encoding="utf-8")
+    os.chmod(exe, 0o755)
+    desc = EngineDescriptor(manifest=EngineManifest.from_dict(manifest), engine_dir=engine_dir)
+
+    async def go():
+        sup = Supervisor(
+            log_dir=tmp_path / "logs",
+            hello_timeout=5,
+            load_timeout=10,
+            cancel_timeout=0.3,
+            shutdown_timeout=0.5,
+            send_timeout=0.3,
+        )
+        ep = await sup.load(desc, "m", "/tmp")
+        pid = ep.proc.pid
+        q: asyncio.Queue = asyncio.Queue()
+        chunk = b"\x00\x00\x80\x3f" * 16000  # 1 s of f32 mono @ 16 kHz (64 KB)
+        for _ in range(100):
+            q.put_nowait(chunk)
+        q.put_nowait(None)
+        res = await sup.run_job(
+            ep,
+            "job-overflow",
+            {"block_ms": 1500},
+            [{"type": "live", "queue": q, "rate": 16000}],
+        )
+        assert res["status"] == "error"
+        assert res["error_code"] == "audio_overflow"
+        assert res["fatal"] is True
+        assert sup._processes.get("slow") is None
+        deadline = time.monotonic() + 5
+        while ep.proc.returncode is None and time.monotonic() < deadline:
+            await asyncio.sleep(0.02)
+        assert ep.proc.returncode is not None
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+        # The next job starts a fresh engine and completes normally.
+        res2 = await sup.load_and_run_job(
+            desc, "m", "/tmp", {}, "job-next", [{"type": "text", "text": "سلام"}]
+        )
+        assert res2["status"] == "done"
+        assert res2["result"]["text"] == "ok"
+        await sup.shutdown_all()
+
+    asyncio.run(go())

@@ -61,6 +61,9 @@ export function useMicSession(
   const [state, setState] = useState<MicSessionState>(INITIAL);
   const wsRef = useRef<WebSocket | null>(null);
   const capRef = useRef<MicCapture | null>(null);
+  // Incremented whenever the capture is cleaned up/reset: a `startMicCapture` that resolves
+  // after a stop/cancel/reset must stop itself instead of becoming the active capture.
+  const genRef = useRef(0);
   const onEventRef = useRef(onEvent);
   const onAudioRef = useRef(onAudio);
 
@@ -70,6 +73,7 @@ export function useMicSession(
   }, [onEvent, onAudio]);
 
   const cleanupCapture = useCallback(async () => {
+    genRef.current += 1;
     const cap = capRef.current;
     capRef.current = null;
     if (cap) {
@@ -101,6 +105,7 @@ export function useMicSession(
         // ignore
       }
       setState({ ...INITIAL, phase: 'connecting' });
+      const gen = genRef.current;
       const rate = opts.rate ?? 16000;
       const onRaw = opts.onRawSamples;
 
@@ -196,9 +201,8 @@ export function useMicSession(
               targetRate: negotiatedRate,
               deviceLabel: opts.deviceLabel,
               onSamples: (buf) => {
-                const sock = wsRef.current;
-                if (sock && sock.readyState === WebSocket.OPEN) {
-                  sock.send(buf);
+                if (ws.readyState === WebSocket.OPEN) {
+                  ws.send(buf);
                   onRaw?.(new Float32Array(buf));
                   setState((s) => ({ ...s, bytesSent: s.bytesSent + buf.byteLength }));
                 }
@@ -208,6 +212,11 @@ export function useMicSession(
               },
             })
               .then((cap) => {
+                if (genRef.current !== gen) {
+                  // Stopped/cancelled/reset while getUserMedia was still pending.
+                  void cap.stop();
+                  return;
+                }
                 capRef.current = cap;
               })
               .catch((err: unknown) => {
