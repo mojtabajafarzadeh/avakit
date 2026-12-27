@@ -16,7 +16,7 @@ import Layout from '../components/Layout';
 import { KIND_LABELS } from '../lib/format';
 import type { EngineDescriptor, HfPreview, ModelFileStatus, ModelStatus, ModelsResponse } from '../types/api';
 
-const SECTION_ORDER: EngineDescriptor['kind'][] = ['stt', 'tts', 'denoise', 'ocr'];
+const SECTION_ORDER: EngineDescriptor['kind'][] = ['stt', 'tts', 'denoise', 'ocr', 'summarize'];
 
 function formatBytes(n: number | null | undefined): string {
   if (n === null || n === undefined) return '—';
@@ -613,8 +613,8 @@ export default function ModelsPage() {
     list.push(m);
     byKind.set(k, list);
   }
-  // the four model categories always appear in a fixed order (stt, tts, denoise, ocr); any
-  // unexpected extra kind is appended at the end
+  // the five model categories always appear in a fixed order (stt, tts, denoise, ocr,
+  // summarize); any unexpected extra kind is appended at the end
   const extraKinds = [...byKind.keys()]
     .filter((k) => !SECTION_ORDER.includes(k as EngineDescriptor['kind']))
     .sort();
@@ -627,7 +627,7 @@ export default function ModelsPage() {
   return (
     <Layout
       title="مدل‌ها"
-      subtitle="افزودن مدل با لینک هاگینگ‌فیس یا فایل ZIP، و وضعیت مدل‌های هسته‌ها در چهار دسته «صدا به متن»، «متن به صدا»، «نویز کنسلینگ» و «تصویر به متن». دانلود فقط با کلیک شما شروع می‌شود."
+      subtitle="افزودن مدل با لینک هاگینگ‌فیس یا فایل ZIP، و وضعیت مدل‌های هسته‌ها در پنج دسته «صدا به متن»، «متن به صدا»، «نویز کنسلینگ»، «تصویر به متن» و «خلاصه‌سازی». دانلود فقط با کلیک شما شروع می‌شود."
       currentPath="/models"
     >
       {error && (

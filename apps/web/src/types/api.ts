@@ -25,6 +25,10 @@ export interface ParamSchema {
   label?: string | null;
   description?: string;
   advanced?: boolean;
+  /** Multi-line string params render as a full-width textarea. */
+  multiline?: boolean;
+  /** Secret string params render as a password input and are masked in job/artifact output. */
+  secret?: boolean;
   /** Suggest values derived from the selected model's files (e.g. voice presets). */
   choices_from?: {
     from: 'model_files';
@@ -36,7 +40,7 @@ export interface ParamSchema {
 export interface EngineDescriptor {
   id: string;
   version: string;
-  kind: 'stt' | 'tts' | 'denoise' | 'ocr';
+  kind: 'stt' | 'tts' | 'denoise' | 'ocr' | 'summarize';
   exec: string;
   accepts: { type: string; rate?: number; channels?: number; optional?: boolean }[];
   produces: string[];
@@ -52,6 +56,11 @@ export interface EngineDescriptor {
 export interface EnginesResponse {
   engines: EngineDescriptor[];
   errors: Record<string, string>;
+}
+
+export interface EngineDefaults {
+  engine_id: string;
+  values: Record<string, unknown>;
 }
 
 export interface Job {

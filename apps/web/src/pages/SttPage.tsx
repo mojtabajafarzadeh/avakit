@@ -6,6 +6,7 @@ import Layout from '../components/Layout';
 import LibraryPicker from '../components/LibraryPicker';
 import EngineSelect from '../components/EngineSelect';
 import ParamForm from '../components/ParamForm';
+import ParamDefaultsActions from '../components/ParamDefaultsActions';
 import JobStatusBar from '../components/JobStatusBar';
 import SendToMenu from '../components/SendToMenu';
 import NoEngineNotice from '../components/NoEngineNotice';
@@ -35,7 +36,8 @@ export default function SttPage() {
   const { models } = useModels();
   const micSettings = useMicSettings();
   const sel = useEngineSelection(engines, 'stt');
-  const [params, setParams, resetParams] = useEngineParams(sel.engine);
+  const paramCtl = useEngineParams(sel.engine);
+  const params = paramCtl.values;
   const installed = modelInstalledChecker(models);
 
   const [mode, setMode] = useState<InputMode>('file');
@@ -195,19 +197,21 @@ export default function SttPage() {
                 <ParamForm
                   schema={sel.engine.params}
                   values={params}
-                  onChange={setParams}
+                  onChange={paramCtl.setValues}
                   disabled={
                     stream.starting || mic.phase === 'recording' || mic.phase === 'connecting'
                   }
                   modelFiles={modelFileNames(sel.engine, sel.modelId)}
                 />
-                <button
-                  type="button"
-                  onClick={resetParams}
-                  className="mt-2 text-xs text-slate-500 underline"
-                >
-                  بازگرداندن مقدارهای پیش‌فرض
-                </button>
+                <ParamDefaultsActions
+                  onReset={paramCtl.resetValues}
+                  onSave={() => void paramCtl.saveDefaults()}
+                  saving={paramCtl.saving}
+                  disabled={
+                    stream.starting || mic.phase === 'recording' || mic.phase === 'connecting'
+                  }
+                  message={paramCtl.savedMessage}
+                />
               </div>
             )}
           </>

@@ -20,6 +20,26 @@ export function cleanParams(values: Record<string, unknown>): Record<string, unk
   return out;
 }
 
+/**
+ * Values sent to PUT /api/engines/{id}/defaults: cleared numeric inputs are omitted (the
+ * manifest default applies again), while string params keep their typed value (an emptied
+ * prompt or API key is saved as "").
+ */
+export function cleanDefaultsParams(
+  engine: EngineDescriptor | null | undefined,
+  values: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(values)) {
+    if (v === undefined || v === null) continue;
+    if (typeof v === 'number' && !Number.isFinite(v)) continue;
+    const schema = engine?.params[k];
+    if (v === '' && schema && schema.type !== 'string') continue;
+    out[k] = v;
+  }
+  return out;
+}
+
 export function engineAudioRate(engine: EngineDescriptor | null | undefined): number {
   if (!engine) return 16000;
   const a = engine.accepts.find((x) => x.type === 'audio' && typeof x.rate === 'number');

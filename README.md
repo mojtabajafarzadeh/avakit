@@ -1,6 +1,6 @@
 # avakit
 
-Local offline web app on Linux/WSL for Persian/English speech and text processing with four sections that change results:
+Local offline web app on Linux/WSL for Persian/English speech and text processing with five sections that change results:
 
 | Section | Input | Output | Engines |
 |---|---|---|---|
@@ -8,6 +8,7 @@ Local offline web app on Linux/WSL for Persian/English speech and text processin
 | TTS | text | audio | `pokka` (`pokka-mini-q8`) |
 | Denoise | audio | cleaned audio | `dpdfnet` (DPDFNet via sherpa-onnx) |
 | OCR | image, PDF | text + line boxes | `bina` (Bina 0.4 Microscopy Rust, CC BY-NC 4.0) |
+| Summarize | text | summary | `llm-api` (OpenAI-compatible API/local server), `llama` (built-in llama.cpp, GGUF `qwen2.5-1.5b-instruct-q4-k-m`) |
 
 This repository holds the **React UI** (`apps/web/`) and a thin **app shell** (`apps/server/avakit_app/`) that
 adds the web-UI serving and the license notices route on top of the core host API.
@@ -17,7 +18,7 @@ The core — Engine Protocol v1, the Rust sidecar engines, the Rust crates (`eng
 lives in its own repository: **[mojtabajafarzadeh/avakit-core](https://github.com/mojtabajafarzadeh/avakit-core)**.
 This repo consumes it as a separate checkout, either beside this repo (`../avakit-core`) or inside it (`core/`);
 `run.sh`, `install-engines.sh` and CI look in both places. The app is tested/pinned against avakit-core commit
-`43ef362` (see `.github/workflows/ci.yml`). Any other interface (a Windows
+`b117df2` (see `.github/workflows/ci.yml`). Any other interface (a Windows
 app, a CLI, …) can use the same core/API; see `avakit-core/README.md` and `avakit-core/docs/integration.md`.
 
 Full project docs: `PLAN.md`, `AGENTS.md`, `docs/`.
@@ -25,6 +26,7 @@ Full project docs: `PLAN.md`, `AGENTS.md`, `docs/`.
 ## Requirements
 - Linux/WSL Ubuntu 24.04 x86_64
 - Rust 1.92+ (tested with 1.99.1) — for building the engines from avakit-core
+- `cmake`, a C++ compiler and `clang`/`libclang-dev` for `engine-llama` (compiles the bundled llama.cpp)
 - Python 3.12 (core deps in `<avakit-core>/python/requirements.txt`, including `pypdfium2==5.16.0` and `Pillow`)
 - Node 22+ (tested 24.19.0) for the UI
 - `ffmpeg` for audio decode/resample (the host does not call `ffprobe`)
@@ -63,7 +65,7 @@ The host only runs engines that live in `~/.local/share/avakit/engines/<id>/` (`
 the built executable). After exporting the archive variables above, build and copy them with:
 
 ```bash
-./install-engines.sh              # tinyasr pokka dpdfnet bina
+./install-engines.sh              # tinyasr pokka dpdfnet bina llm-api llama
 # or: bash install-engines.sh     # if the executable bit was lost (e.g. after copying files)
 # or a subset: ./install-engines.sh tinyasr
 ```
@@ -111,9 +113,18 @@ have a one-click «دانلود مدل» button with resumable, SHA-256 verified
 manual import and the manifest-bound zip pack remain available under each model card's details. Models installed
 from a Hugging Face link or a zip can be removed again with «حذف مدل».
 
-Models on the `/models` page are grouped by section (speech-to-text, text-to-speech, denoise, OCR). Usage-type
-groups, filters, badges and non-commercial warnings were removed from the UI to keep it uncluttered; the license
-notices remain on the «لایسنس‌ها» (`/notices`) page and each model card still shows its license field.
+Models on the `/models` page are grouped by section (speech-to-text, text-to-speech, denoise, OCR,
+summarization). Usage-type groups, filters, badges and non-commercial warnings were removed from the UI to
+keep it uncluttered; the license notices remain on the «لایسنس‌ها» (`/notices`) page and each model card still
+shows its license field.
+
+The `/summarize` page works with either summarization engine: `llm-api` calls an OpenAI-compatible endpoint
+configured in its settings (local server such as Ollama/llama.cpp server or a cloud API; that is the only
+network traffic besides model downloads and happens only when a job runs), and `llama` runs a downloaded GGUF
+model locally with llama.cpp. On every section page the parameter form has a «ذخیره به‌عنوان پیش‌فرض» button:
+saved per-engine defaults (initial/system prompt, API key, model name, generation settings, ...) are stored in
+the host database and apply to form runs and pipeline steps without explicit params. Values marked `secret`
+(API key) are masked as `***` in job responses and artifact metadata.
 
 CPU requirement: x86_64 with AVX2. On a CPU without AVX2 each engine exits with code 78 and a readable message
 (`CPU does not support AVX2...`) that is shown as the job error; `AVAKIT_ALLOW_NO_AVX2=1` lets it try anyway.

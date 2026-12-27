@@ -6,6 +6,7 @@ export const KIND_LABELS: Record<string, string> = {
   tts: 'متن به صدا',
   denoise: 'نویز کنسلینگ',
   ocr: 'تصویر به متن',
+  summarize: 'خلاصه‌سازی',
 };
 
 export const ARTIFACT_KIND_LABELS: Record<ArtifactKind, string> = {

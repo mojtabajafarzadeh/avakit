@@ -6,6 +6,7 @@ import Layout from '../components/Layout';
 import LibraryPicker from '../components/LibraryPicker';
 import EngineSelect from '../components/EngineSelect';
 import ParamForm from '../components/ParamForm';
+import ParamDefaultsActions from '../components/ParamDefaultsActions';
 import JobStatusBar from '../components/JobStatusBar';
 import SendToMenu from '../components/SendToMenu';
 import NoEngineNotice from '../components/NoEngineNotice';
@@ -38,7 +39,8 @@ export default function TtsPage() {
   const { engines, errors } = useEngines();
   const { models } = useModels();
   const sel = useEngineSelection(engines, 'tts');
-  const [params, setParams, resetParams] = useEngineParams(sel.engine);
+  const paramCtl = useEngineParams(sel.engine);
+  const params = paramCtl.values;
   const installed = modelInstalledChecker(models);
 
   const [text, setText] = useState(SAMPLE_SENTENCES[0]);
@@ -145,17 +147,17 @@ export default function TtsPage() {
                 <ParamForm
                   schema={sel.engine.params}
                   values={params}
-                  onChange={setParams}
+                  onChange={paramCtl.setValues}
                   disabled={stream.starting}
                   modelFiles={modelFileNames(sel.engine, sel.modelId)}
                 />
-                <button
-                  type="button"
-                  onClick={resetParams}
-                  className="mt-2 text-xs text-slate-500 underline"
-                >
-                  بازگرداندن مقدارهای پیش‌فرض
-                </button>
+                <ParamDefaultsActions
+                  onReset={paramCtl.resetValues}
+                  onSave={() => void paramCtl.saveDefaults()}
+                  saving={paramCtl.saving}
+                  disabled={stream.starting}
+                  message={paramCtl.savedMessage}
+                />
               </div>
             )}
           </>

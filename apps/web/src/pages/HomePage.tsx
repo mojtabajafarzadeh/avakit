@@ -1,4 +1,4 @@
-// Home: overview of the four sections, installed engines, and quick navigation.
+// Home: overview of the five sections, installed engines, and quick navigation.
 import Layout from '../components/Layout';
 import { useEngines } from '../hooks/useEngines';
 import { kindLabel } from '../lib/format';
@@ -9,6 +9,7 @@ const SECTIONS: { kind: EngineDescriptor['kind']; path: string; desc: string }[]
   { kind: 'tts', path: '/tts', desc: 'متن → گفتار با پخش هم‌زمان هنگام تولید' },
   { kind: 'denoise', path: '/denoise', desc: 'نویز کنسلینگ صدا با مقایسه A/B و خروجی WAV' },
   { kind: 'ocr', path: '/ocr', desc: 'تصویر یا PDF → متن فارسی + کادر خطوط' },
+  { kind: 'summarize', path: '/summarize', desc: 'متن → خلاصه با API سازگار با OpenAI یا llama.cpp محلی' },
 ];
 
 export default function HomePage() {
@@ -17,7 +18,7 @@ export default function HomePage() {
   return (
     <Layout
       title="آواکیت"
-      subtitle="استودیوی محلی و آفلاین صدا و متن: صدا به متن، متن به صدا، نویز کنسلینگ و تصویر به متن."
+      subtitle="استودیوی محلی و آفلاین صدا و متن: صدا به متن، متن به صدا، نویز کنسلینگ، تصویر به متن و خلاصه‌سازی."
       currentPath="/"
     >
       {Object.keys(errors).length > 0 && (

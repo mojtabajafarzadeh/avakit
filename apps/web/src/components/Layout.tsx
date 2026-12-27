@@ -10,6 +10,7 @@ export const NAV_ITEMS = [
   { path: '/tts', label: 'متن به صدا' },
   { path: '/denoise', label: 'نویز کنسلینگ' },
   { path: '/ocr', label: 'تصویر به متن' },
+  { path: '/summarize', label: 'خلاصه‌سازی' },
   { path: '/pipelines', label: 'پایپ‌لاین‌ها' },
   { path: '/library', label: 'کتابخانه' },
   { path: '/models', label: 'مدل‌ها' },

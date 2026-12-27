@@ -121,22 +121,38 @@ function ParamField({ paramKey, schema: s, value, disabled, modelFiles, onChange
   }
   const choices = fileChoices(s, modelFiles);
   const listId = `${id}-choices`;
+  const fullWidth = s.multiline ? 'sm:col-span-2 lg:col-span-3' : '';
   return (
-    <div className="flex flex-col gap-1 text-sm">
+    <div className={`flex flex-col gap-1 text-sm ${fullWidth}`}>
       <label className="flex flex-col gap-1">
         <span className="text-slate-600">{label}</span>
-        <input
-          id={id}
-          dir="auto"
-          type="text"
-          list={choices.length > 0 ? listId : undefined}
-          disabled={disabled}
-          value={String(value ?? '')}
-          onChange={(e) => onChange(e.target.value)}
-          className="rounded border border-slate-300 px-2 py-1.5 text-sm disabled:opacity-60"
-        />
+        {s.multiline ? (
+          <textarea
+            id={id}
+            dir="auto"
+            rows={4}
+            disabled={disabled}
+            value={String(value ?? '')}
+            onChange={(e) => onChange(e.target.value)}
+            className="w-full rounded border border-slate-300 px-2 py-1.5 text-sm leading-6 disabled:opacity-60"
+          />
+        ) : (
+          <input
+            id={id}
+            dir={s.secret ? 'ltr' : 'auto'}
+            type={s.secret ? 'password' : 'text'}
+            autoComplete={s.secret ? 'off' : undefined}
+            list={!s.secret && choices.length > 0 ? listId : undefined}
+            disabled={disabled}
+            value={String(value ?? '')}
+            onChange={(e) => onChange(e.target.value)}
+            className={`rounded border border-slate-300 px-2 py-1.5 text-sm disabled:opacity-60 ${
+              s.secret ? 'font-mono' : ''
+            }`}
+          />
+        )}
       </label>
-      {choices.length > 0 && (
+      {!s.secret && !s.multiline && choices.length > 0 && (
         <>
           <datalist id={listId}>
             {choices.map((c) => (

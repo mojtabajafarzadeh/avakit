@@ -25,11 +25,11 @@ import type {
   PipelineRun,
 } from '../types/api';
 
-const KINDS: EngineDescriptor['kind'][] = ['stt', 'tts', 'denoise', 'ocr'];
+const KINDS: EngineDescriptor['kind'][] = ['stt', 'tts', 'denoise', 'ocr', 'summarize'];
 
 function inputKindsFor(p: Pipeline): ArtifactKind[] {
   const first = p.steps[0]?.kind ?? 'stt';
-  if (first === 'tts') return ['text'];
+  if (first === 'tts' || first === 'summarize') return ['text'];
   if (first === 'ocr') return ['image', 'pdf'];
   return ['audio'];
 }

@@ -1,9 +1,9 @@
 import { apiFetch } from './client';
 import type { JobInput } from './jobs';
-import type { Pipeline, PipelineRun } from '../types/api';
+import type { EngineDescriptor, Pipeline, PipelineRun } from '../types/api';
 
 export interface PipelineStepInput {
-  kind: 'stt' | 'tts' | 'denoise' | 'ocr';
+  kind: EngineDescriptor['kind'];
   engine_id?: string | null;
   model_id?: string | null;
   params?: Record<string, unknown>;

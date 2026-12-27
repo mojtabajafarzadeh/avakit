@@ -29,8 +29,8 @@ avakit/
 │   │       ├── api/                   # wrapper تایپ‌شده روی REST و WebSocket
 │   │       ├── audio/                 # mic.ts (getUserMedia + PCM) و wavPlayer.ts
 │   │       ├── components/            # کامپوننت‌های عمومی (EngineSelect، ParamForm، SendToMenu، …)
-│   │       ├── pages/                 # Stt/Denoise/Tts/Ocr/Pipelines/Library/Models/Settings/Notices
-│   │       ├── hooks/                 # useEngines، useJobStream، useMicSession، useTheme، …
+│   │       ├── pages/                 # Stt/Denoise/Tts/Ocr/Summarize/Pipelines/Library/Models/Settings/Notices
+│   │       ├── hooks/                 # useEngines، useEngineParams (defaultهای ذخیره‌شده)، useJobStream، useMicSession، …
 │   │       ├── lib/                   # format، params، download
 │   │       ├── types/                 # DTOهای هم‌نام با API
 │   │       └── assets/fonts/Vazirmatn*
@@ -66,14 +66,15 @@ avakit/
 ### UI (`apps/web`)
 - فقط React + TypeScript + Tailwind؛ بدون منطق inference.
 - `audio/mic.ts` ضبط با `getUserMedia` روی `localhost` (Secure Context) و ارسال PCM f32 با WebSocket.
-- `components/ParamForm.tsx` فرم را از `manifest.params` می‌سازد (پارامترهای `advanced` در بخش بازشونده «تنظیمات بیشتر»)؛ `components/SendToMenu.tsx` از `Router` می‌گیرد.
+- `components/ParamForm.tsx` فرم را از `manifest.params` می‌سازد (پارامترهای `advanced` در بخش بازشونده «تنظیمات بیشتر»، رشته‌های `multiline` به‌صورت textarea تمام‌عرض و `secret` به‌صورت ورودی رمز)؛ `components/ParamDefaultsActions.tsx` دکمه‌های بازگرداندن و «ذخیره به‌عنوان پیش‌فرض» را نشان می‌دهد؛ `components/SendToMenu.tsx` از `Router` می‌گیرد.
 - تم روشن/تاریک: `hooks/useTheme.ts` (ذخیره در `localStorage`، پیش‌فرض از `prefers-color-scheme`، دنبال‌کردن تغییر تم سیستم تا انتخاب دستی)، اسکریپت اعمال پیش از رندر در `index.html`، متغیرها و بازنویسی پالت در `index.css` و دکمهٔ تغییر تم در هدر `components/Layout.tsx`؛ تغییر تم با کلاس موقت `theme-transition` و ترنزیشن نرم رنگ‌ها انجام می‌شود.
 
 ### هسته (`../avakit-core` — ریپوی avakit-core)
 - `crates/engine-protocol`: typeها و framing مشترک host/هسته‌ها (Engine Protocol v1).
 - `crates/engine-sdk`: حلقهٔ اصلی sidecarها (reader/writer/inference، cancel، خطا، CPU check).
 - `crates/fa-text`: نرمال‌ساز فارسی برای TTS (اعداد، تاریخ جلالی، واحدها، نیم‌فاصله).
-- `engines/{echo,tinyasr,pokka,dpdfnet,bina}`: هر هسته یک پروسهٔ جدا با `engine.json`.
+- `crates/summarize-common`: تکه‌کردن متن و map-reduce مشترک هسته‌های خلاصه‌سازی (`llm-api` و `llama`).
+- `engines/{echo,tinyasr,pokka,dpdfnet,bina,llm-api,llama}`: هر هسته یک پروسهٔ جدا با `engine.json`.
 - `python/avakit`: پکیج host/API شامل `domain`، `application`، `infrastructure` (Registry، Supervisor،
   ModelManager، ArtifactStore، Database، AudioIO، …) و `presentation` (راوترها، WebSocketها، امنیت، خطاها).
 - `tools/engine-conformance` و `tools/prepare-dpdfnet`: ابزار تست پروتکل و آماده‌سازی مدل DPDFNet.
