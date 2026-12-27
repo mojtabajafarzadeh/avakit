@@ -67,6 +67,7 @@ avakit/
 - فقط React + TypeScript + Tailwind؛ بدون منطق inference.
 - `audio/mic.ts` ضبط با `getUserMedia` روی `localhost` (Secure Context) و ارسال PCM f32 با WebSocket.
 - `components/ParamForm.tsx` فرم را از `manifest.params` می‌سازد (پارامترهای `advanced` در بخش بازشونده «تنظیمات بیشتر»، رشته‌های `multiline` به‌صورت textarea تمام‌عرض و `secret` به‌صورت ورودی رمز)؛ `components/ParamDefaultsActions.tsx` دکمه‌های بازگرداندن و «ذخیره به‌عنوان پیش‌فرض» را نشان می‌دهد؛ `components/SendToMenu.tsx` از `Router` می‌گیرد.
+- صفحه‌های مدل‌ها (`ModelsPage.tsx`): افزودن مدل از فایل مدل محلی (GGUF)، لینک هاگینگ‌فیس یا ZIP؛ برای مدل محلی، فایل با `POST /api/models/install-file` (مسیر روی سرور) یا `install-file-upload` (مرورگر) به‌عنوان مدل سفارشی ثبت می‌شود.
 - تم روشن/تاریک: `hooks/useTheme.ts` (ذخیره در `localStorage`، پیش‌فرض از `prefers-color-scheme`، دنبال‌کردن تغییر تم سیستم تا انتخاب دستی)، اسکریپت اعمال پیش از رندر در `index.html`، متغیرها و بازنویسی پالت در `index.css` و دکمهٔ تغییر تم در هدر `components/Layout.tsx`؛ تغییر تم با کلاس موقت `theme-transition` و ترنزیشن نرم رنگ‌ها انجام می‌شود.
 
 ### هسته (`../avakit-core` — ریپوی avakit-core)

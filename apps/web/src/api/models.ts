@@ -174,6 +174,51 @@ export function installModelZipPath(
   });
 }
 
+export async function installModelFileUpload(
+  engineId: string,
+  modelId: string | null,
+  file: File,
+  name?: string | null,
+): Promise<ModelStatus> {
+  const form = new FormData();
+  form.set('file', file, file.name);
+  form.set('engine_id', engineId);
+  if (modelId) form.set('model_id', modelId);
+  if (name) form.set('name', name);
+  const res = await fetch('/api/models/install-file-upload', {
+    method: 'POST',
+    body: form,
+    headers: tokenHeaders(),
+  });
+  const text = await res.text();
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
+  if (!res.ok) {
+    const d = (data ?? {}) as { code?: string; message?: string };
+    throw new Error(d.message ?? res.statusText);
+  }
+  return data as ModelStatus;
+}
+
+export function installModelFilePath(
+  engineId: string,
+  modelId: string | null,
+  sourcePath: string,
+): Promise<ModelStatus> {
+  return apiFetch<ModelStatus>('/api/models/install-file', {
+    method: 'POST',
+    body: JSON.stringify({
+      engine_id: engineId,
+      model_id: modelId,
+      source_path: sourcePath,
+    }),
+  });
+}
+
 export function deleteInstalledModel(
   engineId: string,
   modelId: string,

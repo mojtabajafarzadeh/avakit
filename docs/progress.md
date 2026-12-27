@@ -416,3 +416,15 @@ build exit=0
 - **تست‌ها:** `python/tests/test_domain/test_engine_params.py` و `python/tests/test_presentation/test_api_summarize.py` در avakit-core (اعتبارسنجی defaults، persistence، ماسک secret، استفاده در job/pipeline، manifestهای summarize). تست‌های Rust برای chunk/map-reduce، config و درخواست llm-api، resolve فایل GGUF و UTF-8 در llama.
 - **مستندات/CI:** README/AGENTS/docs در هر دو ریپو، `LICENSE_NOTICES.md` و `docs/deps.lock.md` هسته، `install-engines.sh`، نصب `cmake`/`clang`/`libclang-dev` در CI هسته، و pin اپ روی `fc409b4`.
 - **اجرانشده:** همچنان بدون شل؛ `cargo fmt --check`/`clippy`/`test`، `pytest` و `npm run lint && npm run build` در این محیط اجرا نشده‌اند و از طریق CI بررسی می‌شوند؛ `Cargo.lock` هسته با یک workflow موقت (`cargo metadata`) به‌روز و کامیت شد.
+
+---
+
+## افزودن مدل محلی GGUF برای خلاصه‌ساز (نصب فایل مدل تک‌فایلی)
+تاریخ: 2026-12-27.
+
+- **مشکل:** فایل‌های `.gguf` محلی از صفحه `/models` قابل افزودن نبودند: تب‌های افزودن مدل فقط هاگینگ‌فیس و ZIP بودند، ورود فایل از مرورگر به سقف `max_upload_bytes` (پیش‌فرض 512MB) محدود بود و مدل پیش‌فرض `llama` حدود 1.1GB است؛ مسیرهای zip محلی هم به همان سقف آپلود وابسته بودند.
+- **هسته (avakit-core):** متد `ModelManager.install_local_file` و مسیرهای `POST /api/models/install-file` (مسیر فایل روی سرور) و `POST /api/models/install-file-upload` (آپلود مرورگر): فایل تک‌فایلی (مثل `.gguf`) را بدون zip در `<models>/<engine>/<model_id>/` کپی می‌کند، نام فایل و `model_id` را امن‌سازی/از نام فایل می‌سازد، sha256/حجم را ثبت می‌کند و به‌عنوان مدل سفارشی (`source: "local"`) در `/api/models`، `/api/engines` و انتخابگر مدل صفحه‌ها ظاهر می‌شود. سقف آپلود مدل‌ها از `max_upload_bytes` جدا شد: ۸ GiB برای فایل و ۱۶ GiB برای بسته zip؛ مسیرهای محلی zip هم دیگر سقف آپلود ندارند.
+- **UI:** تب «فایل مدل (GGUF)» در کارت «افزودن مدل» صفحه `/models` با انتخاب فایل مرورگر یا مسیر سرور، انتخاب هسته و شناسه مدل (خودکار از نام فایل)، هشدار تداخل با شناسه manifest، و برچسب «از فایل محلی» روی کارت مدل. پس از نصب، مدل در انتخابگر مدل صفحه `/summarize` (هسته `llama`) قابل انتخاب است.
+- **تست‌ها:** تست‌های API برای نصب از مسیر، آپلود با نام ناهمگون/مسیردار، نادیده‌گرفتن سقف `max_upload_bytes`، اجرای job با مدل محلی، حذف، خطاهای ورودی/توکن/تداخل شناسه manifest.
+- **مستندات:** README اپ، `docs/architecture.md`، `docs/structure.md`، `docs/integration.md` هسته و `avakit-core/docs/architecture.md` به‌روزرسانی شدند؛ pin اپ روی `4462f3f`.
+- **اجرانشده:** بدون شل؛ تست‌های core/app و lint/build وب از طریق CI بررسی می‌شوند.

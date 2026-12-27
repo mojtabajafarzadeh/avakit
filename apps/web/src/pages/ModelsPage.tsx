@@ -7,6 +7,8 @@ import {
   importModelZip,
   importModelZipUpload,
   installHfModel,
+  installModelFilePath,
+  installModelFileUpload,
   installModelZipPath,
   installModelZipUpload,
   listModels,
@@ -52,6 +54,7 @@ function statusBadge(m: ModelStatus): { label: string; cls: string } {
 function sourceBadge(m: ModelStatus): { label: string; cls: string } {
   if (m.source === 'hf') return { label: 'از هاگینگ‌فیس', cls: 'bg-violet-100 text-violet-800' };
   if (m.source === 'zip') return { label: 'از ZIP', cls: 'bg-amber-100 text-amber-800' };
+  if (m.source === 'local') return { label: 'از فایل محلی', cls: 'bg-sky-100 text-sky-800' };
   return { label: 'رسمی (manifest)', cls: 'bg-slate-100 text-slate-600' };
 }
 
@@ -77,7 +80,7 @@ export default function ModelsPage() {
   const zipFileRef = useRef<HTMLInputElement | null>(null);
 
   // "add model" card
-  const [addTab, setAddTab] = useState<'hf' | 'zip'>('hf');
+  const [addTab, setAddTab] = useState<'hf' | 'zip' | 'file'>('hf');
   const [hfUrl, setHfUrl] = useState('');
   const [hfPreview, setHfPreview] = useState<HfPreview | null>(null);
   const [hfEngine, setHfEngine] = useState('');
@@ -85,11 +88,16 @@ export default function ModelsPage() {
   const [zipEngine, setZipEngine] = useState('');
   const [zipModelId, setZipModelId] = useState('');
   const [zipSourcePath, setZipSourcePath] = useState('');
+  const [fileEngine, setFileEngine] = useState('');
+  const [fileModelId, setFileModelId] = useState('');
+  const [fileSourcePath, setFileSourcePath] = useState('');
+  const fileModelRef = useRef<HTMLInputElement | null>(null);
   const [addMessage, setAddMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   const defaultEngine = engines[0]?.id ?? '';
   const selectedHfEngine = hfEngine || defaultEngine;
   const selectedZipEngine = zipEngine || defaultEngine;
+  const selectedFileEngine = fileEngine || defaultEngine;
   // A manifest model with the same id already owns `<models>/<engine>/<id>/`; installing a
   // custom model under that id is rejected by the host, so warn before the user tries.
   const hfManifestCollision =
@@ -100,6 +108,9 @@ export default function ModelsPage() {
     );
   const zipManifestCollision = models.some(
     (m) => m.engine_id === selectedZipEngine && m.model_id === zipModelId.trim() && !m.custom,
+  );
+  const fileManifestCollision = models.some(
+    (m) => m.engine_id === selectedFileEngine && m.model_id === fileModelId.trim() && !m.custom,
   );
 
   const applyList = useCallback((res: ModelsResponse) => {
@@ -222,6 +233,40 @@ export default function ModelsPage() {
       setZipModelId('');
       setZipSourcePath('');
       if (zipFileRef.current) zipFileRef.current.value = '';
+      await refresh();
+    } catch (e) {
+      setAddMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleFileInstall() {
+    const engine = selectedFileEngine;
+    if (!engine) {
+      setAddMessage({ ok: false, text: 'هسته را انتخاب کنید.' });
+      return;
+    }
+    const file = fileModelRef.current?.files?.[0] ?? null;
+    const modelId = fileModelId.trim() || null;
+    const sourcePath = fileSourcePath.trim();
+    if (!file && !sourcePath) {
+      setAddMessage({ ok: false, text: 'فایل مدل را انتخاب کنید یا مسیر آن را وارد کنید.' });
+      return;
+    }
+    setBusy('add:file-install');
+    setAddMessage(null);
+    try {
+      const st = file
+        ? await installModelFileUpload(engine, modelId, file)
+        : await installModelFilePath(engine, modelId, sourcePath);
+      setAddMessage({
+        ok: true,
+        text: `مدل «${st.model_id}» نصب شد (${st.files.length} فایل، ${formatBytes(st.total_bytes)}).`,
+      });
+      setFileModelId('');
+      setFileSourcePath('');
+      if (fileModelRef.current) fileModelRef.current.value = '';
       await refresh();
     } catch (e) {
       setAddMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
@@ -627,7 +672,7 @@ export default function ModelsPage() {
   return (
     <Layout
       title="مدل‌ها"
-      subtitle="افزودن مدل با لینک هاگینگ‌فیس یا فایل ZIP، و وضعیت مدل‌های هسته‌ها در پنج دسته «صدا به متن»، «متن به صدا»، «نویز کنسلینگ»، «تصویر به متن» و «خلاصه‌سازی». دانلود فقط با کلیک شما شروع می‌شود."
+      subtitle="افزودن مدل با فایل مدل محلی (مثل GGUF)، لینک هاگینگ‌فیس یا فایل ZIP، و وضعیت مدل‌های هسته‌ها در پنج دسته «صدا به متن»، «متن به صدا»، «نویز کنسلینگ»، «تصویر به متن» و «خلاصه‌سازی». دانلود فقط با کلیک شما شروع می‌شود."
       currentPath="/models"
     >
       {error && (
@@ -657,6 +702,15 @@ export default function ModelsPage() {
             }`}
           >
             فایل ZIP
+          </button>
+          <button
+            type="button"
+            onClick={() => setAddTab('file')}
+            className={`rounded px-3 py-1.5 text-sm ${
+              addTab === 'file' ? 'bg-slate-800 text-white' : 'border border-slate-300 bg-white'
+            }`}
+          >
+            فایل مدل (GGUF)
           </button>
         </div>
 
@@ -855,6 +909,88 @@ export default function ModelsPage() {
               <div className="mt-2 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">
                 این شناسه مدل در manifest هسته «{selectedZipEngine}» هست؛ شناسه دیگری بدهید (یا برای
                 مدل manifest از «نصب پیشرفته model pack» داخل کارت همان مدل استفاده کنید).
+              </div>
+            )}
+          </div>
+        )}
+
+        {addTab === 'file' && (
+          <div>
+            <p className="mb-2 text-xs text-slate-500">
+              فایل مدل را مستقیم از مرورگر انتخاب یا مسیر آن را روی سرور وارد کنید؛ نیازی به zip
+              نیست (مثلاً فایل{' '}
+              <span dir="ltr" className="font-mono">
+                .gguf
+              </span>{' '}
+              برای هسته خلاصه‌سازی). مدل به‌عنوان مدل سفارشی همان هسته ثبت می‌شود و در
+              انتخابگر مدل صفحه‌ها دیده می‌شود؛ فایل‌های تا ۸ گیگابایت پشتیبانی می‌شوند.
+            </p>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="flex flex-col gap-1 text-xs">
+                <span className="text-slate-600">فایل مدل</span>
+                <input
+                  ref={fileModelRef}
+                  type="file"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f && !fileModelId.trim()) {
+                      const stem = f.name
+                        .replace(/\.[^.]+$/, '')
+                        .replace(/[^A-Za-z0-9._-]+/g, '-')
+                        .replace(/^[-._]+|[-._]+$/g, '');
+                      if (stem) setFileModelId(stem);
+                    }
+                  }}
+                  className="max-w-60 text-xs"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-xs">
+                <span className="text-slate-600">یا مسیر فایل روی سرور</span>
+                <input
+                  type="text"
+                  dir="ltr"
+                  placeholder="/path/to/model.gguf"
+                  value={fileSourcePath}
+                  onChange={(e) => setFileSourcePath(e.target.value)}
+                  className="min-w-56 rounded border border-slate-300 px-2 py-1 font-mono text-xs"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-xs">
+                <span className="text-slate-600">بخش و هسته</span>
+                <select
+                  dir="ltr"
+                  value={selectedFileEngine}
+                  onChange={(e) => setFileEngine(e.target.value)}
+                  className="min-w-40 rounded border border-slate-300 bg-white px-2 py-1 text-sm"
+                >
+                  {engineOptions()}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-xs">
+                <span className="text-slate-600">شناسه مدل (اختیاری)</span>
+                <input
+                  type="text"
+                  dir="ltr"
+                  placeholder="خودکار از نام فایل"
+                  value={fileModelId}
+                  onChange={(e) => setFileModelId(e.target.value)}
+                  className="min-w-44 rounded border border-slate-300 px-2 py-1 font-mono text-xs"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={
+                  busy === 'add:file-install' || !selectedFileEngine || fileManifestCollision
+                }
+                onClick={() => void handleFileInstall()}
+                className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
+              >
+                {busy === 'add:file-install' ? 'در حال نصب…' : 'نصب فایل مدل'}
+              </button>
+            </div>
+            {fileModelId.trim() && fileManifestCollision && (
+              <div className="mt-2 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">
+                این شناسه مدل در manifest هسته «{selectedFileEngine}» هست؛ شناسه دیگری بدهید.
               </div>
             )}
           </div>

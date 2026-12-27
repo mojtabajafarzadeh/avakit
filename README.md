@@ -18,7 +18,7 @@ The core — Engine Protocol v1, the Rust sidecar engines, the Rust crates (`eng
 lives in its own repository: **[mojtabajafarzadeh/avakit-core](https://github.com/mojtabajafarzadeh/avakit-core)**.
 This repo consumes it as a separate checkout, either beside this repo (`../avakit-core`) or inside it (`core/`);
 `run.sh`, `install-engines.sh` and CI look in both places. The app is tested/pinned against avakit-core commit
-`fc409b4` (see `.github/workflows/ci.yml`). Any other interface (a Windows
+`4462f3f` (see `.github/workflows/ci.yml`). Any other interface (a Windows
 app, a CLI, …) can use the same core/API; see `avakit-core/README.md` and `avakit-core/docs/integration.md`.
 
 Full project docs: `PLAN.md`, `AGENTS.md`, `docs/`.
@@ -112,6 +112,12 @@ Models declared in an engine manifest (for example `pokka-mini-q8` and `pokka-q8
 have a one-click «دانلود مدل» button with resumable, SHA-256 verified downloads from their pinned URLs. Per-file
 manual import and the manifest-bound zip pack remain available under each model card's details. Models installed
 from a Hugging Face link or a zip can be removed again with «حذف مدل».
+
+For local GGUF models (for example a summarization model for the `llama` engine), use the «فایل مدل (GGUF)» tab
+in the «افزودن مدل» card: pick the `.gguf` file from the browser or enter its path on the server, choose the engine
+(`llama`) and install. No zip is needed; the file is copied into the host's models folder as a custom model, shown
+under that section and selectable in the model picker (for example on `/summarize`). Model files up to 8 GB are
+accepted, independent of the `max_upload_bytes` setting (which caps job-input uploads).
 
 Models on the `/models` page are grouped by section (speech-to-text, text-to-speech, denoise, OCR,
 summarization). Usage-type groups, filters, badges and non-commercial warnings were removed from the UI to
