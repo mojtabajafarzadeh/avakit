@@ -84,12 +84,9 @@ have a one-click «دانلود مدل» button with resumable, SHA-256 verified
 manual import and the manifest-bound zip pack remain available under each model card's details. Models installed
 from a Hugging Face link or a zip can be removed again with «حذف مدل».
 
-Models on the `/models` page are grouped by section (speech-to-text, text-to-speech, denoise, OCR) and, inside each
-section, by usage type: «قابل استفاده تجاری» / «فقط غیرتجاری» / «نوع استفاده نامشخص» (from `commercial_use`, with a
-usage-type filter). For Hugging Face links the usage type is inferred from the model-card license when it is a known
-id (`apache-2.0`, `mit`, `cc-by-nc-*`, …); for custom models it can be changed on the card afterwards
-(`PATCH /api/models/{engine}/{model}`). The section pages' model picker and warnings also show each model's usage
-type.
+Models on the `/models` page are grouped by section (speech-to-text, text-to-speech, denoise, OCR). Usage-type
+groups, filters, badges and non-commercial warnings were removed from the UI to keep it uncluttered; the license
+notices remain on the «لایسنس‌ها» (`/notices`) page and each model card still shows its license field.
 
 CPU requirement: x86_64 with AVX2. On a CPU without AVX2 each engine exits with code 78 and a readable message
 (`CPU does not support AVX2...`) that is shown as the job error; `AVAKIT_ALLOW_NO_AVX2=1` lets it try anyway.

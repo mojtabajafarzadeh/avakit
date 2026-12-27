@@ -1,7 +1,7 @@
 // Home: overview of the four sections, installed engines, and quick navigation.
 import Layout from '../components/Layout';
 import { useEngines } from '../hooks/useEngines';
-import { USAGE_SHORT_LABELS, kindLabel, usageType } from '../lib/format';
+import { kindLabel } from '../lib/format';
 import type { EngineDescriptor } from '../types/api';
 
 const SECTIONS: { kind: EngineDescriptor['kind']; path: string; desc: string }[] = [
@@ -86,14 +86,7 @@ export default function HomePage() {
                     <td className="p-2 font-mono">{e.default_model ?? '—'}</td>
                     <td className="p-2">{e.accepts.map((a) => a.type).join('، ')}</td>
                     <td className="p-2 font-mono text-xs">
-                      {e.models.length > 0
-                        ? e.models
-                            .map(
-                              (m) =>
-                                `${m.id} (${USAGE_SHORT_LABELS[usageType(m.commercial_use)]})`,
-                            )
-                            .join('، ')
-                        : '—'}
+                      {e.models.length > 0 ? e.models.map((m) => m.id).join('، ') : '—'}
                     </td>
                   </tr>
                 ))}

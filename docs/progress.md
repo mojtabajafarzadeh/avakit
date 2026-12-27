@@ -382,3 +382,13 @@ build exit=0
 - **UI و میکروفون:** `useMicSession.ts` با `genRef` شروع‌های دیررس `startMicCapture` را بعد از stop/cancel/reset متوقف می‌کند و `onSamples` فقط به سوکت خودش می‌فرستد؛ `mic.ts` ابتدا stream دستگاه ترجیحی را باز می‌کند و بعد stream قبلی را stop می‌کند تا در صورت خطا stream سالم بماند؛ `eventBus.ts` سوکت محلی را نگه می‌دارد و `onopen`/`onclose` سوکت قدیمی دیگر سوکت جدید را پاک نمی‌کند؛ `TtsPage.tsx` `wavBlob` را با `useMemo` بر اساس پایان job و شناسهٔ آن می‌سازد؛ `SttPage.tsx` مقدار `mic_language` را فقط وقتی اعمال می‌کند که پارامتر `language` هنوز روی default manifest باشد.
 - **WebSocket میکروفون و پایپ‌لاین:** `ws_mic` دیگر بعد از `load_timeout` + ۵ ثانیه با job در حال اجرا سوکت را نمی‌بندد و تا terminal واقعی job صبر می‌کند؛ صفحه‌های `SttPage` و `DenoisePage` پس از `mic://closed` اگر job هنوز `running`/`queued` باشد تا terminal با `getJob` poll می‌کنند. رویدادهای `pipeline://step` در `pipeline_runner.py` حالا `pipeline_id` دارند تا به‌روزرسانی زندهٔ صفحهٔ پایپ‌لاین کار کند.
 - **اجرانشده:** همچنان بدون شل؛ `cargo fmt --check`، `cargo clippy --workspace -- -D warnings`، `cargo test --workspace`، `python3 -m pytest` و `cd apps/web && npm run lint && npm run build` در این محیط اجرا نشده‌اند و باید روی Linux/WSL اجرا و خروجی در همین فایل ثبت شود.
+
+---
+
+## حذف بخش‌های نوع استفاده (تجاری/غیرتجاری) از UI به‌جز صفحه لایسنس‌ها
+تاریخ: 2026-12-27.
+
+- **صفحه `/models`:** فیلتر و شمارش نوع استفاده، زیرگروه‌بندی تجاری/غیرتجاری/نامشخص داخل هر دسته، برچسب نوع استفاده روی کارت‌ها و preview هاگینگ‌فیس، انتخابگر نوع استفاده برای مدل‌های سفارشی، و کادرهای هشدار غیرتجاری/نامشخص حذف شدند؛ مدل‌ها فقط در چهار دسته ثابت (صدا به متن، متن به صدا، نویز کنسلینگ، تصویر به متن) نمایش داده می‌شوند. ردیف لایسنس و منبع روی کارت مدل باقی است.
+- **سایر صفحه‌ها:** برچسب نوع استفاده از انتخابگر مدل (`EngineSelect.tsx`) و ستون مدل‌ها در صفحه اصلی (`HomePage.tsx`) حذف شد؛ `ModelWarning.tsx` فقط هشدار «نصب/تأیید نشده» را نمایش می‌دهد (هشدارهای غیرتجاری و نامشخص حذف شدند).
+- **کد:** ثابت‌ها و تابع `usageType`/`USAGE_*` از `lib/format.ts` و تابع بلااستفادهٔ `updateModelMetadata` از `api/models.ts` حذف شدند. صفحه «لایسنس‌ها» (`/notices`) و API سرور (`commercial_use` و `PATCH`) بدون تغییر ماندند؛ README به‌روزرسانی شد.
+- **اجرانشده:** همچنان بدون شل؛ `cd apps/web && npm run lint && npm run build` و سایر دستورهای تأیید در این محیط اجرا نشده‌اند.

@@ -183,16 +183,3 @@ export function deleteInstalledModel(
     { method: 'DELETE' },
   );
 }
-
-
-
-export function updateModelMetadata(
-  engineId: string,
-  modelId: string,
-  changes: { commercial_use?: boolean | null; license?: string | null },
-): Promise<ModelStatus> {
-  return apiFetch<ModelStatus>(
-    `/api/models/${encodeURIComponent(engineId)}/${encodeURIComponent(modelId)}`,
-    { method: 'PATCH', body: JSON.stringify(changes) },
-  );
-}

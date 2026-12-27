@@ -11,18 +11,9 @@ import {
   installModelZipUpload,
   listModels,
   previewHfModel,
-  updateModelMetadata,
 } from '../api/models';
 import Layout from '../components/Layout';
-import {
-  KIND_LABELS,
-  USAGE_BADGE,
-  USAGE_DOT,
-  USAGE_LABELS,
-  USAGE_ORDER,
-  usageType,
-  type UsageType,
-} from '../lib/format';
+import { KIND_LABELS } from '../lib/format';
 import type { EngineDescriptor, HfPreview, ModelFileStatus, ModelStatus, ModelsResponse } from '../types/api';
 
 const SECTION_ORDER: EngineDescriptor['kind'][] = ['stt', 'tts', 'denoise', 'ocr'];
@@ -81,7 +72,6 @@ export default function ModelsPage() {
   const [messages, setMessages] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [pathInputs, setPathInputs] = useState<Record<string, string>>({});
   const [zipPathInputs, setZipPathInputs] = useState<Record<string, string>>({});
-  const [usageFilter, setUsageFilter] = useState<'all' | UsageType>('all');
   const fileInputs = useRef<Record<string, HTMLInputElement | null>>({});
   const zipInputs = useRef<Record<string, HTMLInputElement | null>>({});
   const zipFileRef = useRef<HTMLInputElement | null>(null);
@@ -269,21 +259,6 @@ export default function ModelsPage() {
     }
   }
 
-  async function handleUsageChange(m: ModelStatus, usage: UsageType) {
-    const key = `${m.engine_id}/${m.model_id}`;
-    setBusy(key);
-    try {
-      const commercial_use = usage === 'unknown' ? null : usage === 'commercial';
-      await updateModelMetadata(m.engine_id, m.model_id, { commercial_use });
-      setMessage(key, true, `نوع استفاده به «${USAGE_LABELS[usage]}» تغییر کرد.`);
-      await refresh();
-    } catch (e) {
-      setMessage(key, false, e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(null);
-    }
-  }
-
   async function handleImportPath(m: ModelStatus, f: ModelFileStatus) {
     const key = `${m.engine_id}/${m.model_id}/${f.name}`;
     const source = (pathInputs[key] ?? '').trim();
@@ -384,7 +359,6 @@ export default function ModelsPage() {
     const modelKey = `${m.engine_id}/${m.model_id}`;
     const partial = m.files.reduce((s, f) => s + f.partial_bytes, 0);
     const src = sourceBadge(m);
-    const usage = usageType(m.commercial_use);
     // `state.downloaded_bytes` already includes the bytes of the file being downloaded (written
     // by the host's progress reporter); adding `partial_bytes` again counted them twice.
     const downloadedBytes = Math.min(m.total_bytes, m.state.downloaded_bytes ?? 0);
@@ -403,9 +377,6 @@ export default function ModelsPage() {
             <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-white">پیش‌فرض</span>
           )}
           <span className={`rounded px-2 py-0.5 text-xs font-medium ${badge.cls}`}>{badge.label}</span>
-          <span className={`rounded px-2 py-0.5 text-xs font-medium ${USAGE_BADGE[usage]}`}>
-            {USAGE_LABELS[usage]}
-          </span>
           <span className={`rounded px-2 py-0.5 text-xs ${src.cls}`}>{src.label}</span>
           <span className="text-xs text-slate-500">حجم کل: {formatBytes(m.total_bytes)}</span>
         </div>
@@ -414,27 +385,6 @@ export default function ModelsPage() {
           <div>
             <dt className="inline text-slate-500">لایسنس: </dt>
             <dd className="inline">{m.license ?? '—'}</dd>
-          </div>
-          <div>
-            <dt className="inline text-slate-500">نوع استفاده: </dt>
-            <dd className="inline">
-              {m.custom ? (
-                <select
-                  value={usage}
-                  disabled={busy === modelKey}
-                  onChange={(e) => void handleUsageChange(m, e.target.value as UsageType)}
-                  className="rounded border border-slate-300 bg-white px-2 py-0.5 text-xs"
-                >
-                  {USAGE_ORDER.map((u) => (
-                    <option key={u} value={u}>
-                      {USAGE_LABELS[u]}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <span>{USAGE_LABELS[usage]}</span>
-              )}
-            </dd>
           </div>
           {m.source_url && (
             <div className="sm:col-span-2">
@@ -451,18 +401,6 @@ export default function ModelsPage() {
             </dd>
           </div>
         </dl>
-
-        {m.commercial_use === false && (
-          <div className="mt-3 rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
-            هشدار لایسنس: این مدل برای استفاده غیرتجاری است ({m.license ?? 'لایسنس نامشخص'}).
-          </div>
-        )}
-        {m.custom && m.commercial_use === null && (
-          <div className="mt-3 rounded border border-slate-300 bg-slate-50 p-2 text-xs text-slate-600">
-            نوع استفاده این مدل مشخص نیست؛ از فهرست بالا «قابل استفاده تجاری» یا «فقط غیرتجاری» را
-            انتخاب کنید تا در گروه درست قرار بگیرد.
-          </div>
-        )}
 
         {m.state.state === 'error' && m.state.error && (
           <div className="mt-3 rounded border border-red-300 bg-red-50 p-2 text-sm text-red-700">
@@ -667,9 +605,7 @@ export default function ModelsPage() {
     );
   }
 
-  // section (kind) -> usage type groups, with the usage filter applied
-  const usageCounts: Record<UsageType, number> = { commercial: 0, noncommercial: 0, unknown: 0 };
-  for (const m of models) usageCounts[usageType(m.commercial_use)] += 1;
+  // section (kind) -> models
   const byKind = new Map<string, ModelStatus[]>();
   for (const m of models) {
     const k = modelSection(m, engines);
@@ -683,23 +619,15 @@ export default function ModelsPage() {
     .filter((k) => !SECTION_ORDER.includes(k as EngineDescriptor['kind']))
     .sort();
   const sectionKinds: string[] = [...SECTION_ORDER, ...extraKinds];
-  const sections = sectionKinds.map((kind) => {
-    const all = byKind.get(kind) ?? [];
-    const visible =
-      usageFilter === 'all'
-        ? all
-        : all.filter((m) => usageType(m.commercial_use) === usageFilter);
-    const groups = USAGE_ORDER.map((u) => ({
-      usage: u,
-      models: visible.filter((m) => usageType(m.commercial_use) === u),
-    })).filter((g) => g.models.length > 0);
-    return { kind, total: all.length, visible: visible.length, groups };
-  });
+  const sections = sectionKinds.map((kind) => ({
+    kind,
+    models: byKind.get(kind) ?? [],
+  }));
 
   return (
     <Layout
       title="مدل‌ها"
-      subtitle="افزودن مدل با لینک هاگینگ‌فیس یا فایل ZIP، و وضعیت مدل‌های هسته‌ها. مدل‌ها در چهار دسته «صدا به متن»، «متن به صدا»، «نویز کنسلینگ» و «تصویر به متن» و داخل هر دسته بر اساس نوع استفاده (تجاری / غیرتجاری / نامشخص) گروه‌بندی شده‌اند. دانلود فقط با کلیک شما شروع می‌شود."
+      subtitle="افزودن مدل با لینک هاگینگ‌فیس یا فایل ZIP، و وضعیت مدل‌های هسته‌ها در چهار دسته «صدا به متن»، «متن به صدا»، «نویز کنسلینگ» و «تصویر به متن». دانلود فقط با کلیک شما شروع می‌شود."
       currentPath="/models"
     >
       {error && (
@@ -800,16 +728,6 @@ export default function ModelsPage() {
                       {hfPreview.license}
                     </div>
                   )}
-                  <div>
-                    <span className="text-slate-500">نوع استفاده: </span>
-                    <span
-                      className={`rounded px-2 py-0.5 text-xs font-medium ${
-                        USAGE_BADGE[usageType(hfPreview.commercial_use)]
-                      }`}
-                    >
-                      {USAGE_LABELS[usageType(hfPreview.commercial_use)]}
-                    </span>
-                  </div>
                 </div>
                 <div className="mt-3 flex flex-wrap items-end gap-3">
                   <label className="flex flex-col gap-1 text-xs">
@@ -871,7 +789,7 @@ export default function ModelsPage() {
               </span>{' '}
               اختیاری است:{' '}
               <span dir="ltr" className="font-mono">
-                {'{"id","name","engine","license","commercial_use"}'}
+                {'{"id","name","engine","license"}'}
               </span>
               .
             </p>
@@ -961,71 +879,18 @@ export default function ModelsPage() {
         <p className="text-slate-600">هیچ هسته‌ای مدل اعلام نکرده است.</p>
       ) : (
         <>
-          {/* usage-type filter */}
-          <div className="mb-5 flex flex-wrap items-center gap-2">
-            <span className="text-sm text-slate-600">نوع استفاده:</span>
-            <button
-              type="button"
-              onClick={() => setUsageFilter('all')}
-              className={`rounded px-3 py-1 text-xs ${
-                usageFilter === 'all'
-                  ? 'bg-slate-800 text-white'
-                  : 'border border-slate-300 bg-white text-slate-700'
-              }`}
-            >
-              همه ({models.length})
-            </button>
-            {USAGE_ORDER.map((u) => (
-              <button
-                key={u}
-                type="button"
-                onClick={() => setUsageFilter(u)}
-                className={`rounded px-3 py-1 text-xs ${
-                  usageFilter === u
-                    ? 'bg-slate-800 text-white'
-                    : 'border border-slate-300 bg-white text-slate-700'
-                }`}
-              >
-                <span
-                  className={`mr-1 inline-block h-2 w-2 rounded-full align-middle ${USAGE_DOT[u]}`}
-                />
-                {USAGE_LABELS[u]} ({usageCounts[u]})
-              </button>
-            ))}
-          </div>
-
           {sections.map((section) => (
             <section key={section.kind} className="mb-8">
               <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2">
                 <h2 className="text-xl font-semibold">{sectionLabel(section.kind)}</h2>
                 <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
-                  {section.visible} مدل
-                  {section.visible !== section.total ? ` از ${section.total}` : ''}
+                  {section.models.length} مدل
                 </span>
               </div>
-              {section.groups.length === 0 ? (
-                <p className="text-sm text-slate-500">
-                  {section.total === 0
-                    ? 'مدلی در این دسته ثبت نشده است.'
-                    : 'مدلی با این فیلتر نوع استفاده در این دسته نیست.'}
-                </p>
+              {section.models.length === 0 ? (
+                <p className="text-sm text-slate-500">مدلی در این دسته ثبت نشده است.</p>
               ) : (
-                <div className="space-y-6">
-                  {section.groups.map((g) => (
-                    <div key={g.usage}>
-                      <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700">
-                        <span
-                          className={`inline-block h-2.5 w-2.5 rounded-full ${USAGE_DOT[g.usage]}`}
-                        />
-                        {USAGE_LABELS[g.usage]}
-                        <span className="text-xs font-normal text-slate-500">
-                          ({g.models.length})
-                        </span>
-                      </h3>
-                      <div className="space-y-4">{g.models.map((m) => renderCard(m))}</div>
-                    </div>
-                  ))}
-                </div>
+                <div className="space-y-4">{section.models.map((m) => renderCard(m))}</div>
               )}
             </section>
           ))}
