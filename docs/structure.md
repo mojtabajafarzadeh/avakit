@@ -30,7 +30,7 @@ avakit/
 │   │       ├── audio/                 # mic.ts (getUserMedia + PCM) و wavPlayer.ts
 │   │       ├── components/            # کامپوننت‌های عمومی (EngineSelect، ParamForm، SendToMenu، …)
 │   │       ├── pages/                 # Stt/Denoise/Tts/Ocr/Summarize/Pipelines/Library/Models/Settings/Notices
-│   │       ├── hooks/                 # useEngines، useEngineParams (defaultهای ذخیره‌شده)، useJobStream، useMicSession، …
+│   │       ├── hooks/                 # useEngines، useEngineParams (defaultهای ذخیره‌شده)، useEngineSelection (ذخیره انتخاب هسته/مدل)، useJobStream، useMicSession، …
 │   │       ├── lib/                   # format، params، download
 │   │       ├── types/                 # DTOهای هم‌نام با API
 │   │       └── assets/fonts/Vazirmatn*
