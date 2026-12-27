@@ -117,7 +117,7 @@ def test_static_ui_does_not_require_token(tmp_path):
 
 
 def test_notices_is_combined_with_core_notices(client):
-    # The app's own notices (Vazirmatn) and the core submodule notices are both listed.
+    # The app's own notices (Vazirmatn) and the avakit-core notices are both listed.
     d = client.get("/api/notices").json()
     names = " ".join(c.get("Component", "") for c in d["components"])
     assert "Vazirmatn" in names

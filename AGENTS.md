@@ -1,9 +1,9 @@
 # AGENTS.md
 
-پروژه: وب‌اپ محلی آفلاین روی Linux/WSL با چهار بخش STT، TTS، حذف نویز و OCR که خروجی هر بخش به بخش‌های دیگر فرستاده می‌شود. هسته و API در ریپوی جدا [`avakit-core`](https://github.com/mojtabajafarzadeh/avakit-core) است و در این ریپو به‌صورت submodule در `core/` مصرف می‌شود؛ این ریپو فقط UI React در مرورگر (`apps/web/`) و پوستهٔ نازک اپ (`apps/server/avakit_app/`) را نگه می‌دارد. نقشه کامل در `PLAN.md` است.
+پروژه: وب‌اپ محلی آفلاین روی Linux/WSL با چهار بخش STT، TTS، حذف نویز و OCR که خروجی هر بخش به بخش‌های دیگر فرستاده می‌شود. هسته و API در ریپوی جدا [`avakit-core`](https://github.com/mojtabajafarzadeh/avakit-core) است و در پروژه به‌صورت چک‌اوت جدا (هم‌سطح `../avakit-core` یا پوشهٔ `core/`) مصرف می‌شود؛ این ریپو فقط UI React در مرورگر (`apps/web/`) و پوستهٔ نازک اپ (`apps/server/avakit_app/`) را نگه می‌دارد. نقشه کامل در `PLAN.md` است.
 
 ## ساختار دو ریپو
-- **`core/` (submodule، ریپوی avakit-core):** Engine Protocol v1، crateهای `engine-protocol`/`engine-sdk`/`fa-text`، همهٔ هسته‌ها (`core/engines/*`)، ابزارهای conformance، و پکیج پایتون host/API با نام `avakit` (`core/python/avakit`). هر تغییری در هسته‌ها، پروتکل، یا API سرور در `core/` انجام می‌شود و باید در ریپوی `avakit-core` کامیت/پوش شود.
+- **`avakit-core` (ریپوی جدا، در پروژه `../avakit-core/`):** Engine Protocol v1، crateهای `engine-protocol`/`engine-sdk`/`fa-text`، همهٔ هسته‌ها (`engines/*`)، ابزارهای conformance، و پکیج پایتون host/API با نام `avakit` (`python/avakit`). هر تغییری در هسته‌ها، پروتکل، یا API سرور در `avakit-core` انجام و در همان ریپو کامیت/پوش می‌شود. `run.sh` و `install-engines.sh` این ریپو، `avakit-core` را در `./core` یا `../avakit-core` پیدا می‌کنند و CI اپ آن را در `core/` روی کامیت pin‌شده (`f731246`) checkout می‌کند.
 - **این ریپو (`avakit`):** UI در `apps/web/`، پوستهٔ اپ `apps/server/avakit_app/` (سرو UI build شده + مسیر `/api/notices`)، تست‌های اپ (`apps/server/tests/`)، اسکریپت‌های `run.sh`/`install-engines.sh`، مستندات اپ.
 - قواعد معماری و Engine Protocol v1 و مسیرهای `/api/*` و `/ws*` بین دو ریپو ثابت‌اند؛ UI هیچ منطق مخصوص هسته‌ای ندارد و مسیرهای core را از manifest و Router می‌سازد.
 
@@ -26,19 +26,20 @@
 
 ## محیط
 - build و تست روی Linux/WSL (Ubuntu 24.04، x86_64)، نه ویندوز/MSVC.
-- Rust stable (حداقل 1.92؛ `ort = "=2.0.0-rc.15"` در `rust-version` خود 1.92 می‌خواهد) — workspace در `core/` است.
-- Python 3.12، FastAPI + Uvicorn + WebSocket + SQLite (host در `core/python/avakit`؛ اپ در `apps/server/avakit_app`).
+- Rust stable (حداقل 1.92؛ `ort = "=2.0.0-rc.15"` در `rust-version` خود 1.92 می‌خواهد) — workspace در `avakit-core` است.
+- Python 3.12، FastAPI + Uvicorn + WebSocket + SQLite (host در `avakit-core/python/avakit`؛ اپ در `apps/server/avakit_app`).
 - Node 22+ (نصب‌شده 24.19.0)، React + TypeScript + Tailwind (UI در مرورگر، بدون Tauri).
 - `ffmpeg` برای decode و resample صوت؛ `pypdfium2` برای رندر PDF.
-- نسخه‌ها و commit همه وابستگی‌های خارجی در `docs/deps.lock.md` (اپ) و `core/docs/deps.lock.md` (هسته) ثبت می‌شود.
-- قبل از کار روی `core/` مطمئن شو submodule به‌روز است: `git submodule update --init --recursive`.
+- نسخه‌ها و commit همه وابستگی‌های خارجی در `docs/deps.lock.md` (اپ) و `<avakit-core>/docs/deps.lock.md` (هسته) ثبت می‌شود.
+- برای نصب وابستگی‌های پایتون: `pip install -e <avakit-core>/python -e apps/server`.
 
 ## دستورهای تأیید
 ```
-(cd core && cargo fmt --check)
-(cd core && cargo clippy --workspace -- -D warnings)
-(cd core && cargo test --workspace)
-(cd core/python && python3 -m pytest)
+CORE=../avakit-core   # or core/ if avakit-core is cloned inside this repo
+(cd "$CORE" && cargo fmt --check)
+(cd "$CORE" && cargo clippy --workspace -- -D warnings)
+(cd "$CORE" && cargo test --workspace)
+(cd "$CORE/python" && python3 -m pytest)
 python3 -m pytest
 cd apps/web && npm run lint && npm run build
 ```

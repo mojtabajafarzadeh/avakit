@@ -7,15 +7,21 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVER_DIR="$ROOT/apps/server"
-CORE_DIR="$ROOT/core"
 VENV="$SERVER_DIR/.venv"
 PY="$VENV/bin/python"
 
 HOST="${AVAKIT_HOST:-127.0.0.1}"
 PORT="${AVAKIT_PORT:-8765}"
 
-if [ ! -f "$CORE_DIR/python/avakit/main.py" ]; then
-  echo "core submodule is missing at $CORE_DIR; run: git submodule update --init --recursive" >&2
+CORE_DIR=""
+for candidate in "$ROOT/core" "$ROOT/../avakit-core"; do
+  if [ -f "$candidate/python/avakit/main.py" ]; then
+    CORE_DIR="$(cd "$candidate" && pwd)"
+    break
+  fi
+done
+if [ -z "$CORE_DIR" ]; then
+  echo "avakit-core not found; clone https://github.com/mojtabajafarzadeh/avakit-core.git beside this repo (../avakit-core) or into core/" >&2
   exit 1
 fi
 
@@ -25,7 +31,7 @@ if [ ! -x "$PY" ]; then
 fi
 
 if ! "$PY" -c "import avakit, avakit_app" >/dev/null 2>&1; then
-  echo "installing avakit-core and the avakit app shell into $VENV ..." >&2
+  echo "installing avakit-core ($CORE_DIR) and the avakit app shell into $VENV ..." >&2
   "$PY" -m pip install -r "$CORE_DIR/python/requirements.txt"
   "$PY" -m pip install -e "$CORE_DIR/python" -e "$SERVER_DIR"
 fi

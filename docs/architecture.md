@@ -3,11 +3,11 @@
 سند مرجع معماری وب‌اپ محلی آفلاین `avakit` روی Linux/WSL (Ubuntu 24.04، x86_64) با UI در مرورگر.
 
 > **ساختار دو ریپو:** هسته و API سرور (پکیج پایتون `avakit`، crateها، هسته‌های Rust و ابزارها) در ریپوی
-> [`avakit-core`](https://github.com/mojtabajafarzadeh/avakit-core) است و در این ریپو به‌صورت submodule در
-> `core/` قرار دارد؛ مسیرهای `core/python/avakit/...` در این سند به همان پکیج اشاره دارند. این ریپو فقط UI
-> (`apps/web/`) و پوستهٔ نازک اپ (`core/python/avakit_app/`) را نگه می‌دارد؛ `create_app` هسته در
-> `core/python/avakit/main.py` است و پوستهٔ اپ مسیر `/api/notices` و سرو UI را به آن اضافه می‌کند. برای
-> جزئیات مصرف core در رابط‌های دیگر `core/docs/integration.md` را ببینید.
+> [`avakit-core`](https://github.com/mojtabajafarzadeh/avakit-core) است و در پروژه به‌صورت چک‌اوت جدا
+> (هم‌سطح `../avakit-core` یا پوشهٔ `core/`) مصرف می‌شود؛ مسیرهای `core/python/avakit/...` در این سند به همان
+> چک‌اوت اشاره دارند. این ریپو فقط UI (`apps/web/`) و پوستهٔ نازک اپ (`apps/server/avakit_app/`) را نگه
+> می‌دارد؛ `create_app` هسته در `avakit-core/python/avakit/main.py` است و پوستهٔ اپ مسیر `/api/notices` و سرو
+> UI را به آن اضافه می‌کند. برای جزئیات مصرف core در رابط‌های دیگر `avakit-core/docs/integration.md` را ببینید.
 
 ## ۱. نمای کلی (Context)
 

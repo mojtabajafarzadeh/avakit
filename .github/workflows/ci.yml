@@ -14,8 +14,12 @@ jobs:
         working-directory: core
     steps:
       - uses: actions/checkout@v4
+      - name: Checkout avakit-core
+        uses: actions/checkout@v4
         with:
-          submodules: recursive
+          repository: mojtabajafarzadeh/avakit-core
+          ref: f731246d4198d8a6d488ff078efdeb6dc5c184b1
+          path: core
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -61,8 +65,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Checkout avakit-core
+        uses: actions/checkout@v4
         with:
-          submodules: recursive
+          repository: mojtabajafarzadeh/avakit-core
+          ref: f731246d4198d8a6d488ff078efdeb6dc5c184b1
+          path: core
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -91,8 +99,6 @@ jobs:
         working-directory: apps/web
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

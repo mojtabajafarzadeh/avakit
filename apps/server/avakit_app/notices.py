@@ -3,8 +3,8 @@ the app, including PDFium/pypdfium2 licenses).
 
 Sources:
 - `LICENSE_NOTICES.md` in this repository (app/UI components such as the Vazirmatn font);
-- `LICENSE_NOTICES.md` in the `core/` submodule (avakit-core engines, crates and host deps);
-  both files are combined and their component tables listed together;
+- `LICENSE_NOTICES.md` in the avakit-core checkout (`core/` or `../avakit-core`: engines, crates and
+  host deps); both files are combined and their component tables listed together;
 - `LICENSE` (main license, first lines as the title);
 - the `licenses/` directory shipped inside the installed `pypdfium2` package
   (`pypdfium2-<version>.dist-info/licenses/`), which contains PDFium's own license and the
@@ -36,9 +36,10 @@ def _notices_dirs() -> list[Path]:
     if override:
         return [Path(override)]
     dirs = [REPO_ROOT]
-    core = REPO_ROOT / "core"
-    if core.is_dir():
-        dirs.append(core)
+    for candidate in (REPO_ROOT / "core", REPO_ROOT.parent / "avakit-core"):
+        if (candidate / "LICENSE_NOTICES.md").is_file():
+            dirs.append(candidate)
+            break
     return dirs
 
 

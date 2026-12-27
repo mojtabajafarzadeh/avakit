@@ -2,9 +2,9 @@
 
 Main license of the avakit source tree: **GPL-3.0-or-later** (see `LICENSE`).
 The core (engines, Rust crates and the Python host API) lives in
-[avakit-core](https://github.com/mojtabajafarzadeh/avakit-core), consumed here as the `core/` git
-submodule, and keeps its own component notices in `core/LICENSE_NOTICES.md`. The app's licenses
-page (`/notices`) combines both tables.
+[avakit-core](https://github.com/mojtabajafarzadeh/avakit-core), consumed from a separate checkout
+(beside this repo as `../avakit-core` or inside it as `core/`), and keeps its own component notices in
+`LICENSE_NOTICES.md`. The app's licenses page (`/notices`) combines both tables.
 
 Bundled/vendored and external components of the avakit app:
 

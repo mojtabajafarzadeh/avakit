@@ -1,7 +1,7 @@
-# avakit-core comes from the core/ submodule (installed first by run.sh and CI):
-#   pip install -e core/python
-# pip resolves this relative path against this file's directory (apps/server).
--e ../../core/python
+# avakit-core is a separate repository: clone it beside this repo as ../avakit-core, or into
+# core/. run.sh and CI install avakit-core first, then this app:
+#   pip install -e <avakit-core>/python
+#   pip install -e apps/server
 # Test-only dependencies:
 pytest
 pytest-asyncio
