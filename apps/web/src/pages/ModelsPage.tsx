@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { scanEngines } from '../api/engines';
 import {
   deleteInstalledModel,
   downloadModel,
@@ -72,6 +73,7 @@ export default function ModelsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
   const [messages, setMessages] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [pathInputs, setPathInputs] = useState<Record<string, string>>({});
   const [zipPathInputs, setZipPathInputs] = useState<Record<string, string>>({});
@@ -112,6 +114,7 @@ export default function ModelsPage() {
   const fileManifestCollision = models.some(
     (m) => m.engine_id === selectedFileEngine && m.model_id === fileModelId.trim() && !m.custom,
   );
+  const hasSummarizeEngine = engines.some((e) => e.kind === 'summarize');
 
   const applyList = useCallback((res: ModelsResponse) => {
     setModels(res.models);
@@ -160,6 +163,27 @@ export default function ModelsPage() {
 
   function setMessage(key: string, ok: boolean, text: string) {
     setMessages((prev) => ({ ...prev, [key]: { ok, text } }));
+  }
+
+  async function rescanEngines() {
+    setScanning(true);
+    try {
+      const res = await scanEngines();
+      await refresh();
+      const invalid = Object.entries(res.errors);
+      if (invalid.length > 0) {
+        setAddMessage({
+          ok: false,
+          text: `برخی هسته‌ها نامعتبرند: ${invalid.map(([k, v]) => `${k}: ${v}`).join(' | ')}`,
+        });
+      } else {
+        setAddMessage({ ok: true, text: `فهرست هسته‌ها اسکن شد (${res.engines.length} هسته).` });
+      }
+    } catch (e) {
+      setAddMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setScanning(false);
+    }
   }
 
   async function handleHfPreview() {
@@ -712,6 +736,14 @@ export default function ModelsPage() {
           >
             فایل مدل (GGUF)
           </button>
+          <button
+            type="button"
+            disabled={scanning}
+            onClick={() => void rescanEngines()}
+            className="ms-auto rounded border border-slate-300 px-3 py-1.5 text-sm hover:border-slate-600 disabled:opacity-50"
+          >
+            {scanning ? 'در حال اسکن…' : 'اسکن مجدد هسته‌ها'}
+          </button>
         </div>
 
         {engines.length === 0 && (
@@ -916,6 +948,16 @@ export default function ModelsPage() {
 
         {addTab === 'file' && (
           <div>
+            {!hasSummarizeEngine && (
+              <div className="mb-3 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">
+                هستهٔ خلاصه‌سازی در فهرست نیست؛ ابتدا با دستور{' '}
+                <span dir="ltr" className="font-mono">
+                  ./install-engines.sh llm-api llama
+                </span>{' '}
+                هسته‌ها را نصب کنید (برای llama به cmake و کامپایلر C++ نیاز است) و سپس «اسکن مجدد
+                هسته‌ها» را بزنید.
+              </div>
+            )}
             <p className="mb-2 text-xs text-slate-500">
               فایل مدل را مستقیم از مرورگر انتخاب یا مسیر آن را روی سرور وارد کنید؛ نیازی به zip
               نیست (مثلاً فایل{' '}
