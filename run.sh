@@ -36,13 +36,42 @@ if ! "$PY" -c "import avakit, avakit_app" >/dev/null 2>&1; then
   "$PY" -m pip install -e "$CORE_DIR/python" -e "$SERVER_DIR"
 fi
 
+DATA_DIR="$("$PY" -c 'from avakit.infrastructure import paths; print(paths.data_root())')"
+
+# Existing installations from an older avakit-core get newly added engines built and installed
+# automatically (a failed build only warns, so the app still starts).
+installed_engines=0
+for installed_manifest in "$DATA_DIR"/engines/*/engine.json; do
+  if [ -f "$installed_manifest" ]; then
+    installed_engines=$((installed_engines + 1))
+  fi
+done
+if [ "$installed_engines" -gt 0 ]; then
+  missing_engines=()
+  for manifest in "$CORE_DIR"/engines/*/engine.json; do
+    if [ ! -f "$manifest" ]; then
+      continue
+    fi
+    id="$(basename "$(dirname "$manifest")")"
+    if [ "$id" = "echo" ]; then
+      continue
+    fi
+    if [ ! -f "$DATA_DIR/engines/$id/engine.json" ] || [ ! -x "$DATA_DIR/engines/$id/engine-$id" ]; then
+      missing_engines+=("$id")
+    fi
+  done
+  if [ ${#missing_engines[@]} -gt 0 ]; then
+    echo "installing missing engines: ${missing_engines[*]} (this can take a few minutes) ..." >&2
+    "$CORE_DIR/install-engines.sh" "${missing_engines[@]}" || \
+      echo "warning: some engines could not be installed; see the output above." >&2
+  fi
+fi
+
 if [ -z "${AVAKIT_TOKEN:-}" ]; then
   export AVAKIT_TOKEN="$("$PY" -c 'import secrets; print(secrets.token_urlsafe(32))')"
 fi
 export AVAKIT_HOST="$HOST"
 export AVAKIT_PORT="$PORT"
-
-DATA_DIR="$("$PY" -c 'from avakit.infrastructure import paths; print(paths.data_root())')"
 
 echo "avakit host: http://localhost:${PORT}"
 echo "API token:   ${AVAKIT_TOKEN}"

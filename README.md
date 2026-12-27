@@ -78,10 +78,11 @@ The optional reference engine `echo` works the same way (`./install-engines.sh e
 tests. Engines are discovered at startup and with the «اسکن مجدد» button (`POST /api/engines/scan`) without
 restarting the host.
 
-After updating avakit-core, re-run `./install-engines.sh` (or `./install-engines.sh llm-api llama` for the
-summarization engines) and click «اسکن مجدد هسته‌ها» on the `/models` page (or restart `run.sh`). Until the
-summarization engine (`llama`) is installed, the «فایل مدل (GGUF)» tab shows a notice and the «بخش و هسته»
-selector only lists the engines present in `~/.local/share/avakit/engines/`.
+After updating avakit-core, `./run.sh` automatically builds and installs engines that are missing from the data
+dir (when at least one engine is already installed; a failed build only warns), and the `/models` page rescans
+the engines directory on load. You can also run `./install-engines.sh llm-api llama` manually and restart or
+click «اسکن مجدد هسته‌ها». Until the summarization engine (`llama`) is installed, the «فایل مدل (GGUF)» tab shows
+a notice and the «بخش و هسته» selector only lists the engines present in `~/.local/share/avakit/engines/`.
 
 ## Run
 ```bash

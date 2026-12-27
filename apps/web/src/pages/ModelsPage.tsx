@@ -72,6 +72,7 @@ export default function ModelsPage() {
   const [engines, setEngines] = useState<ModelsResponse['engines']>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [engineErrors, setEngineErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [messages, setMessages] = useState<Record<string, { ok: boolean; text: string }>>({});
@@ -134,16 +135,25 @@ export default function ModelsPage() {
 
   useEffect(() => {
     let cancelled = false;
-    listModels()
-      .then((res) => {
+    const load = async () => {
+      try {
+        // Scan the engines directory first so a newly installed engine (e.g. the
+        // summarization engine) appears without restarting the host.
+        const scanned = await scanEngines();
+        if (!cancelled) setEngineErrors(scanned.errors);
+      } catch {
+        // An older host or a scan error must not block loading the model list.
+      }
+      try {
+        const res = await listModels();
         if (!cancelled) applyList(res);
-      })
-      .catch((e: Error) => {
-        if (!cancelled) setError(e.message);
-      })
-      .finally(() => {
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+      } finally {
         if (!cancelled) setLoading(false);
-      });
+      }
+    };
+    void load();
     return () => {
       cancelled = true;
     };
@@ -169,6 +179,7 @@ export default function ModelsPage() {
     setScanning(true);
     try {
       const res = await scanEngines();
+      setEngineErrors(res.errors);
       await refresh();
       const invalid = Object.entries(res.errors);
       if (invalid.length > 0) {
@@ -702,6 +713,12 @@ export default function ModelsPage() {
       {error && (
         <div className="mb-4 rounded border border-red-300 bg-red-50 p-3 text-red-700">
           خطا در دریافت فهرست مدل‌ها: {error}
+        </div>
+      )}
+
+      {Object.keys(engineErrors).length > 0 && (
+        <div className="mb-4 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          هسته‌های نامعتبر: {Object.entries(engineErrors).map(([k, v]) => `${k}: ${v}`).join(' | ')}
         </div>
       )}
 
