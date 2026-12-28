@@ -18,7 +18,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: mojtabajafarzadeh/avakit-core
-          ref: 0ba0cb209934de30cc72ed298495ea6818278d9a
+          ref: 47f606a80f899c72a247ffa6fb83468cf53f7975
           path: core
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -69,7 +69,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: mojtabajafarzadeh/avakit-core
-          ref: 0ba0cb209934de30cc72ed298495ea6818278d9a
+          ref: 47f606a80f899c72a247ffa6fb83468cf53f7975
           path: core
       - uses: actions/setup-python@v5
         with:
