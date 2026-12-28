@@ -3,15 +3,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   cancelPipelineRun,
-  createPipeline,
   deletePipeline,
   getPipelineRun,
   listPipelines,
   runPipeline,
-  type PipelineStepInput,
 } from '../api/pipelines';
 import Layout from '../components/Layout';
 import LibraryPicker from '../components/LibraryPicker';
+import PipelineEditor from '../components/PipelineEditor';
 import { useUpload } from '../hooks/useUpload';
 import { useJobEvents } from '../hooks/useJobEvents';
 import { useEngines } from '../hooks/useEngines';
@@ -20,12 +19,9 @@ import { AUDIO_FILE_ACCEPT, IMAGE_OR_PDF_FILE_ACCEPT } from '../lib/params';
 import type {
   ArtifactKind,
   ArtifactSummary,
-  EngineDescriptor,
   Pipeline,
   PipelineRun,
 } from '../types/api';
-
-const KINDS: EngineDescriptor['kind'][] = ['stt', 'tts', 'denoise', 'ocr', 'summarize'];
 
 function inputKindsFor(p: Pipeline): ArtifactKind[] {
   const first = p.steps[0]?.kind ?? 'stt';
@@ -44,12 +40,9 @@ export default function PipelinesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-
-  // new pipeline form
-  const [newName, setNewName] = useState('');
-  const [newSteps, setNewSteps] = useState<PipelineStepInput[]>([{ kind: 'stt', engine_id: null }]);
-  const [creating, setCreating] = useState(false);
-  const [createError, setCreateError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ mode: 'new' } | { mode: 'edit'; id: string } | null>(
+    null,
+  );
 
   // run state per pipeline id
   const [runs, setRuns] = useState<Record<string, PipelineRun>>({});
@@ -94,6 +87,8 @@ export default function PipelinesPage() {
   }, []);
 
   const selected = pipelines.find((p) => p.id === selectedId) ?? null;
+  const editorPipeline =
+    editing?.mode === 'edit' ? (pipelines.find((p) => p.id === editing.id) ?? null) : null;
   const selectedRun = selectedId ? (runs[selectedId] ?? null) : null;
 
   // Live updates from /ws while a run is active.
@@ -145,24 +140,10 @@ export default function PipelinesPage() {
   const fileAccept =
     inputKinds.includes('audio') ? AUDIO_FILE_ACCEPT : IMAGE_OR_PDF_FILE_ACCEPT;
 
-  async function handleCreate() {
-    if (!newName.trim()) {
-      setCreateError('نام پایپ‌لاین را وارد کنید.');
-      return;
-    }
-    setCreating(true);
-    setCreateError(null);
-    try {
-      const p = await createPipeline(newName.trim(), newSteps);
-      setNewName('');
-      setNewSteps([{ kind: 'stt', engine_id: null }]);
-      await load();
-      setSelectedId(p.id);
-    } catch (e) {
-      setCreateError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setCreating(false);
-    }
+  async function handleEditorSaved(p: Pipeline) {
+    setEditing(null);
+    await load();
+    setSelectedId(p.id);
   }
 
   async function handleDelete(p: Pipeline) {
@@ -170,6 +151,7 @@ export default function PipelinesPage() {
     try {
       await deletePipeline(p.id);
       if (selectedId === p.id) setSelectedId(null);
+      if (editing?.mode === 'edit' && editing.id === p.id) setEditing(null);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -242,7 +224,16 @@ export default function PipelinesPage() {
 
       <div className="grid gap-6 lg:grid-cols-5">
         <section className="space-y-3 lg:col-span-2">
-          <h2 className="text-base font-semibold">پایپ‌لاین‌های ذخیره‌شده</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold">پایپ‌لاین‌های ذخیره‌شده</h2>
+            <button
+              type="button"
+              onClick={() => setEditing({ mode: 'new' })}
+              className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700"
+            >
+              پایپ‌لاین جدید
+            </button>
+          </div>
           {loading && pipelines.length === 0 ? (
             <p className="text-sm text-slate-500">در حال بارگذاری…</p>
           ) : pipelines.length === 0 ? (
@@ -262,6 +253,7 @@ export default function PipelinesPage() {
                       type="button"
                       onClick={() => {
                         setSelectedId(p.id);
+                        setEditing(null);
                         setLibArtifact(null);
                         upload.clear();
                       }}
@@ -287,6 +279,7 @@ export default function PipelinesPage() {
                             <span className="rounded bg-slate-100 px-2 py-0.5">
                               {kindLabel(st.kind)}
                               {st.engine_id ? ` (${st.engine_id})` : ''}
+                              {st.model_id ? ` · ${st.model_id}` : ''}
                             </span>
                           </span>
                         ))}
@@ -306,100 +299,34 @@ export default function PipelinesPage() {
               })}
             </ul>
           )}
-
-          <div className="rounded-lg border border-slate-200 bg-white p-4">
-            <h3 className="mb-2 text-sm font-semibold">ساخت پایپ‌لاین جدید</h3>
-            <input
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="نام پایپ‌لاین"
-              className="mb-3 w-full rounded border border-slate-300 px-2 py-1.5 text-sm"
-            />
-            <div className="space-y-2">
-              {newSteps.map((st, i) => (
-                <div key={i} className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs text-slate-400">{i + 1}.</span>
-                  <select
-                    value={st.kind}
-                    onChange={(e) => {
-                      const kind = e.target.value as EngineDescriptor['kind'];
-                      setNewSteps((steps) =>
-                        steps.map((s, j) => (j === i ? { kind, engine_id: null } : s)),
-                      );
-                    }}
-                    className="rounded border border-slate-300 bg-white px-2 py-1 text-sm"
-                  >
-                    {KINDS.map((k) => (
-                      <option key={k} value={k}>
-                        {kindLabel(k)} ({k})
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    dir="ltr"
-                    value={st.engine_id ?? ''}
-                    onChange={(e) => {
-                      const engine_id = e.target.value || null;
-                      setNewSteps((steps) =>
-                        steps.map((s, j) => (j === i ? { ...s, engine_id } : s)),
-                      );
-                    }}
-                    className="rounded border border-slate-300 bg-white px-2 py-1 font-mono text-sm"
-                  >
-                    <option value="">خودکار (اولین هسته نصب‌شده)</option>
-                    {engines
-                      .filter((e) => e.kind === st.kind)
-                      .map((e) => (
-                        <option key={e.id} value={e.id}>
-                          {e.id}
-                        </option>
-                      ))}
-                  </select>
-                  {newSteps.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setNewSteps((steps) => steps.filter((_, j) => j !== i))}
-                      className="text-xs text-red-700 underline"
-                    >
-                      حذف مرحله
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              {newSteps.length < 10 && (
-                <button
-                  type="button"
-                  onClick={() => setNewSteps((steps) => [...steps, { kind: 'stt', engine_id: null }])}
-                  className="rounded border border-slate-300 px-2 py-1 text-xs hover:border-slate-600"
-                >
-                  + افزودن مرحله
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={creating}
-                onClick={() => void handleCreate()}
-                className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
-              >
-                {creating ? 'در حال ذخیره…' : 'ذخیره پایپ‌لاین'}
-              </button>
-            </div>
-            {createError && <div className="mt-2 text-sm text-red-700">{createError}</div>}
-          </div>
         </section>
 
         <section className="lg:col-span-3">
-          {!selected ? (
+          {editing ? (
+            <PipelineEditor
+              key={editing.mode === 'edit' ? editing.id : 'new'}
+              pipeline={editing.mode === 'edit' ? editorPipeline : null}
+              engines={engines}
+              onSaved={(p) => void handleEditorSaved(p)}
+              onCancel={() => setEditing(null)}
+            />
+          ) : !selected ? (
             <div className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
               یک پایپ‌لاین را برای اجرا انتخاب کنید.
             </div>
           ) : (
             <div className="space-y-4">
               <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-                <h2 className="text-lg font-semibold">{selected.name}</h2>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <h2 className="text-lg font-semibold">{selected.name}</h2>
+                  <button
+                    type="button"
+                    onClick={() => setEditing({ mode: 'edit', id: selected.id })}
+                    className="rounded border border-slate-300 px-3 py-1 text-sm hover:border-slate-600"
+                  >
+                    ویرایش
+                  </button>
+                </div>
                 <ol className="mt-2 flex flex-wrap items-center gap-2 text-sm">
                   {selected.steps.map((st, i) => (
                     <li key={i} className="flex items-center gap-2">
@@ -410,6 +337,9 @@ export default function PipelinesPage() {
                           <span className="font-mono text-xs"> ({st.engine_id})</span>
                         ) : (
                           <span className="text-xs text-slate-500"> (خودکار)</span>
+                        )}
+                        {st.model_id && (
+                          <span className="font-mono text-xs text-slate-500"> / {st.model_id}</span>
                         )}
                       </span>
                     </li>

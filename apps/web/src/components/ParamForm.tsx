@@ -10,6 +10,8 @@ export interface ParamFormProps {
   disabled?: boolean;
   /** File names of the selected model (for params with `choices_from: model_files`). */
   modelFiles?: string[];
+  /** Prefix for generated element ids; useful when several forms share one page. */
+  idPrefix?: string;
 }
 
 interface ParamFieldProps {
@@ -18,6 +20,7 @@ interface ParamFieldProps {
   value: unknown;
   disabled?: boolean;
   modelFiles?: string[];
+  idPrefix?: string;
   onChange: (value: unknown) => void;
 }
 
@@ -35,8 +38,16 @@ function fileChoices(s: ParamSchema, modelFiles: string[] | undefined): string[]
   return Array.from(out).sort();
 }
 
-function ParamField({ paramKey, schema: s, value, disabled, modelFiles, onChange }: ParamFieldProps) {
-  const id = `param-${paramKey}`;
+function ParamField({
+  paramKey,
+  schema: s,
+  value,
+  disabled,
+  modelFiles,
+  idPrefix,
+  onChange,
+}: ParamFieldProps) {
+  const id = `${idPrefix ?? 'param-'}${paramKey}`;
   const label = paramLabel(paramKey, s);
   const hint = s.description && s.description !== label ? s.description : null;
   const hintEl = hint ? (
@@ -189,6 +200,7 @@ export default function ParamForm({
   onChange,
   disabled,
   modelFiles,
+  idPrefix,
 }: ParamFormProps) {
   const entries = Object.entries(schema);
   if (entries.length === 0) return null;
@@ -209,6 +221,7 @@ export default function ParamForm({
         value={values[key] ?? s.default}
         disabled={disabled}
         modelFiles={modelFiles}
+        idPrefix={idPrefix}
         onChange={(v) => set(key, v)}
       />
     );
