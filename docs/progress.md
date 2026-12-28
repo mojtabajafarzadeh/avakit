@@ -447,3 +447,13 @@ build exit=0
 - **مشکل:** انتخاب هسته و مدل در `useEngineSelection` فقط در state کامپوننت نگه داشته می‌شد؛ چون ناوبری صفحه‌ها full reload است، با رفتن به صفحه دیگر و برگشت، انتخاب‌ها به هسته/مدل پیش‌فرض برمی‌گشتند.
 - **رفع:** انتخاب `{engineId, modelId}` هر بخش (kind) در `localStorage` با کلید `avakit-engine-selection:<kind>` ذخیره می‌شود و هنگام بارگذاری صفحه بازیابی می‌شود؛ اگر هسته یا مدل ذخیره‌شده دیگر نصب نباشد، به‌ترتیب به اولین هسته و مدل پیش‌فرض همان هسته برمی‌گردد. ساختار state و API هوک تغییر نکرده و همه صفحه‌های STT/TTS/حذف نویز/OCR/خلاصه‌سازی از همین مسیر بهره می‌برند.
 - **اجرانشده:** بدون شل؛ lint/build وب از طریق CI بررسی می‌شود.
+
+---
+
+## تعریف مدل‌های API در صفحه مدل‌ها
+
+- **مشکل:** مدل‌هایی که از طریق یک API سازگار با OpenAI در دسترس بودند (مثل مدل‌های Ollama یا API ابری برای هسته `llm-api`) فقط از طریق پارامترهای صفحه تنظیمات قابل استفاده بودند و در بخش «مدل‌ها» و «افزودن مدل» مدلی برای آن‌ها تعریف نمی‌شد.
+- **هسته (avakit-core):** بلوک اختیاری `api_model` در manifest (`params`, `required`, `id_from`, `url_param`) با اعتبارسنجی در `domain/engine.py` و `crates/engine-protocol/src/manifest.rs`؛ هسته `llm-api` این بلوک را برای `base_url`/`model_name`/`api_key` اعلام می‌کند. migration 6 ستون `config_json` را به `installed_models` اضافه می‌کند؛ `ModelSpec.config`، `ModelManager.install_api_model` (اعتبارسنجی با schema پارامترها، ساخت خودکار `model_id`، `source: "api"`، `complete/installed` بلافاصله، ماسک کلید در `api_config`)، `default_model_id` (اولین مدل API وقتی manifest مدل پیش‌فرض ندارد) و `POST /api/models/install-api`. `effective_job_params` مقادیر `config` مدل API را روی params نهایی اعمال می‌کند و مدل در `/api/models`، `/api/engines`، انتخابگر مدل، «ارسال به…» و پایپ‌لاین‌ها مثل مدل‌های دیگر در دسترس است. `GET /api/engines` فیلد `api_model` و `default_model` را برمی‌گرداند.
+- **UI (avakit):** تب «از API» در کارت «افزودن مدل» صفحه `/models` که هسته‌های دارای `api_model` را از `/api/engines/scan` می‌گیرد و فرم فیلدها را از روی schema همان پارامترها با `ParamForm` می‌سازد؛ برچسب «تعریف‌شده با API»، وضعیت «آماده استفاده»، نمایش تنظیمات API (با کلید ماسک‌شده) روی کارت مدل و حذف مدل. در صفحه‌های بخش، پارامترهایی که مدل API فراهم می‌کند از فرم پنهان می‌شوند (`engineFormParams`). `run.sh` هنگام اجرا manifest هسته‌های نصب‌شده را با نسخهٔ `avakit-core` همگام می‌کند تا فیلد جدید `api_model` بدون نصب مجدد هسته در دسترس باشد.
+- **تست‌ها:** تست‌های manifest (Rust/Python) و تست‌های API برای ثبت/اعتبارسنجی/ماسک/اجرای job/«ارسال به...»/ذخیره‌سازی و حذف مدل API در `test_api_api_models.py`. pin اپ روی `0ba0cb2`.
+- **اجرانشده:** بدون شل؛ تست‌ها و lint/build از طریق CI بررسی می‌شوند.

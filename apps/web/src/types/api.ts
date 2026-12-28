@@ -37,6 +37,17 @@ export interface ParamSchema {
   } | null;
 }
 
+export interface ApiModelSchema {
+  /** Manifest params that describe one API model (e.g. base_url, model_name, api_key). */
+  params: string[];
+  /** Fields that must be non-empty when defining an API model. */
+  required: string[];
+  /** Param used to suggest a model id when none is given. */
+  id_from: string | null;
+  /** Param shown as the model's source URL. */
+  url_param: string | null;
+}
+
 export interface EngineDescriptor {
   id: string;
   version: string;
@@ -49,6 +60,7 @@ export interface EngineDescriptor {
   default_model: string | null;
   models: EngineModel[];
   params: Record<string, ParamSchema>;
+  api_model?: ApiModelSchema | null;
   running?: boolean;
   loaded_model?: string | null;
 }
@@ -173,6 +185,7 @@ export interface ModelStatus {
   source: string;
   source_url: string | null;
   custom: boolean;
+  api_config?: Record<string, unknown> | null;
   kind?: EngineDescriptor['kind'];
   state: ModelState;
   active: boolean;

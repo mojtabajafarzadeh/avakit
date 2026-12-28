@@ -17,7 +17,7 @@ import { useEngineParams } from '../hooks/useEngineParams';
 import { useEngineSelection, modelInstalledChecker } from '../hooks/useEngineSelection';
 import { useJobStream } from '../hooks/useJobStream';
 import { useTerminalJobSync } from '../hooks/useTerminalJobSync';
-import { cleanParams, modelFileNames } from '../lib/params';
+import { cleanParams, engineFormParams, modelFileNames } from '../lib/params';
 import { copyText } from '../lib/download';
 import type { ArtifactSummary, Job } from '../types/api';
 
@@ -113,7 +113,7 @@ export default function SummarizePage() {
             {sel.engine && (
               <div className="mt-4">
                 <ParamForm
-                  schema={sel.engine.params}
+                  schema={engineFormParams(sel.engine, sel.modelId)}
                   values={params}
                   onChange={paramCtl.setValues}
                   disabled={stream.starting}

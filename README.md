@@ -18,7 +18,7 @@ The core — Engine Protocol v1, the Rust sidecar engines, the Rust crates (`eng
 lives in its own repository: **[mojtabajafarzadeh/avakit-core](https://github.com/mojtabajafarzadeh/avakit-core)**.
 This repo consumes it as a separate checkout, either beside this repo (`../avakit-core`) or inside it (`core/`);
 `run.sh`, `install-engines.sh` and CI look in both places. The app is tested/pinned against avakit-core commit
-`bdf7ff6` (see `.github/workflows/ci.yml`). Any other interface (a Windows
+`0ba0cb2` (see `.github/workflows/ci.yml`). Any other interface (a Windows
 app, a CLI, …) can use the same core/API; see `avakit-core/README.md` and `avakit-core/docs/integration.md`.
 
 Full project docs: `PLAN.md`, `AGENTS.md`, `docs/`.
@@ -79,10 +79,12 @@ tests. Engines are discovered at startup and with the «اسکن مجدد» butt
 restarting the host.
 
 After updating avakit-core, `./run.sh` automatically builds and installs engines that are missing from the data
-dir (when at least one engine is already installed; a failed build only warns), and the `/models` page rescans
-the engines directory on load. You can also run `./install-engines.sh llm-api llama` manually and restart or
-click «اسکن مجدد هسته‌ها». Until the summarization engine (`llama`) is installed, the «فایل مدل (GGUF)» tab shows
-a notice and the «بخش و هسته» selector only lists the engines present in `~/.local/share/avakit/engines/`.
+dir (when at least one engine is already installed; a failed build only warns) and refreshes the installed engine
+`engine.json` manifests from `avakit-core` so new manifest fields (such as `api_model`) are available without a
+rebuild; the `/models` page rescans the engines directory on load. You can also run `./install-engines.sh llm-api llama`
+manually and restart or click «اسکن مجدد هسته‌ها». Until the summarization engine (`llama`) is installed, the «فایل مدل
+(GGUF)» tab shows a notice and the «بخش و هسته» selector only lists the engines present in
+`~/.local/share/avakit/engines/`.
 
 ## Run
 ```bash
@@ -125,18 +127,27 @@ in the «افزودن مدل» card: pick the `.gguf` file from the browser or e
 under that section and selectable in the model picker (for example on `/summarize`). Model files up to 8 GB are
 accepted, independent of the `max_upload_bytes` setting (which caps job-input uploads).
 
+For a model available through an API (for example an Ollama or cloud model for the `llm-api` summarization engine),
+use the «از API» tab: choose the engine and fill the API fields declared by its manifest (`base_url`, `model_name`,
+optional `api_key`), and leave the model id empty to derive it from the model name. The model is stored as a custom
+model (`source: "api"`) with its connection settings, shown in the list with the «تعریف‌شده با API» badge, and
+selectable in the model picker like any other model; the API key is masked as `***` in responses and job artifacts.
+When that model is selected, its stored `base_url`/`model_name`/`api_key` override the engine defaults, and those
+fields are hidden from the section page's parameter form because they belong to the model.
+
 Models on the `/models` page are grouped by section (speech-to-text, text-to-speech, denoise, OCR,
 summarization). Usage-type groups, filters, badges and non-commercial warnings were removed from the UI to
 keep it uncluttered; the license notices remain on the «لایسنس‌ها» (`/notices`) page and each model card still
 shows its license field.
 
 The `/summarize` page works with either summarization engine: `llm-api` calls an OpenAI-compatible endpoint
-configured in its settings (local server such as Ollama/llama.cpp server or a cloud API; that is the only
-network traffic besides model downloads and happens only when a job runs), and `llama` runs a downloaded GGUF
-model locally with llama.cpp. On every section page the parameter form has a «ذخیره به‌عنوان پیش‌فرض» button:
-saved per-engine defaults (initial/system prompt, API key, model name, generation settings, ...) are stored in
-the host database and apply to form runs and pipeline steps without explicit params. Values marked `secret`
-(API key) are masked as `***` in job responses and artifact metadata.
+configured in its settings or in a model defined on `/models` (the «از API» tab; local server such as
+Ollama/llama.cpp server or a cloud API; that is the only network traffic besides model downloads and happens only
+when a job runs), and `llama` runs a downloaded GGUF model locally with llama.cpp. On every section page the
+parameter form has a «ذخیره به‌عنوان پیش‌فرض» button: saved per-engine defaults (initial/system prompt, API key,
+model name, generation settings, ...) are stored in the host database and apply to form runs and pipeline steps
+without explicit params. Values marked `secret` (API key) are masked as `***` in job responses and artifact
+metadata.
 
 CPU requirement: x86_64 with AVX2. On a CPU without AVX2 each engine exits with code 78 and a readable message
 (`CPU does not support AVX2...`) that is shown as the job error; `AVAKIT_ALLOW_NO_AVX2=1` lets it try anyway.

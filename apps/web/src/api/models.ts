@@ -219,6 +219,23 @@ export function installModelFilePath(
   });
 }
 
+export function installApiModel(
+  engineId: string,
+  modelId: string | null,
+  config: Record<string, unknown>,
+  name?: string | null,
+): Promise<ModelStatus> {
+  return apiFetch<ModelStatus>('/api/models/install-api', {
+    method: 'POST',
+    body: JSON.stringify({
+      engine_id: engineId,
+      model_id: modelId,
+      name: name ?? null,
+      config,
+    }),
+  });
+}
+
 export function deleteInstalledModel(
   engineId: string,
   modelId: string,

@@ -19,7 +19,7 @@ import { useEngineParams } from '../hooks/useEngineParams';
 import { useEngineSelection, modelInstalledChecker } from '../hooks/useEngineSelection';
 import { useJobStream } from '../hooks/useJobStream';
 import { useTerminalJobSync } from '../hooks/useTerminalJobSync';
-import { IMAGE_OR_PDF_FILE_ACCEPT, cleanParams, isPdfExt, modelFileNames } from '../lib/params';
+import { IMAGE_OR_PDF_FILE_ACCEPT, cleanParams, engineFormParams, isPdfExt, modelFileNames } from '../lib/params';
 import { copyText } from '../lib/download';
 import { formatBytes } from '../lib/format';
 import type { ArtifactSummary, Job, OcrLine } from '../types/api';
@@ -179,7 +179,7 @@ export default function OcrPage() {
             {sel.engine && (
               <div className="mt-4">
                 <ParamForm
-                  schema={sel.engine.params}
+                  schema={engineFormParams(sel.engine, sel.modelId)}
                   values={params}
                   onChange={paramCtl.setValues}
                   disabled={stream.starting}

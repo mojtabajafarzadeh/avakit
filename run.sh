@@ -65,6 +65,19 @@ if [ "$installed_engines" -gt 0 ]; then
     "$CORE_DIR/install-engines.sh" "${missing_engines[@]}" || \
       echo "warning: some engines could not be installed; see the output above." >&2
   fi
+  # Refresh installed engine manifests from this avakit-core checkout so new manifest fields
+  # (such as `api_model`) reach existing installations without rebuilding their binaries.
+  for manifest in "$CORE_DIR"/engines/*/engine.json; do
+    if [ ! -f "$manifest" ]; then
+      continue
+    fi
+    id="$(basename "$(dirname "$manifest")")"
+    dest="$DATA_DIR/engines/$id/engine.json"
+    if [ -f "$dest" ] && ! cmp -s "$manifest" "$dest"; then
+      cp "$manifest" "$dest"
+      echo "updated engine manifest: $id" >&2
+    fi
+  done
 fi
 
 if [ -z "${AVAKIT_TOKEN:-}" ]; then

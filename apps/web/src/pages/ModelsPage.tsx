@@ -7,6 +7,7 @@ import {
   importModelUpload,
   importModelZip,
   importModelZipUpload,
+  installApiModel,
   installHfModel,
   installModelFilePath,
   installModelFileUpload,
@@ -16,8 +17,17 @@ import {
   previewHfModel,
 } from '../api/models';
 import Layout from '../components/Layout';
+import ParamForm from '../components/ParamForm';
 import { KIND_LABELS } from '../lib/format';
-import type { EngineDescriptor, HfPreview, ModelFileStatus, ModelStatus, ModelsResponse } from '../types/api';
+import { cleanDefaultsParams, defaultsForSchema, paramLabel } from '../lib/params';
+import type {
+  EngineDescriptor,
+  HfPreview,
+  ModelFileStatus,
+  ModelStatus,
+  ModelsResponse,
+  ParamSchema,
+} from '../types/api';
 
 const SECTION_ORDER: EngineDescriptor['kind'][] = ['stt', 'tts', 'denoise', 'ocr', 'summarize'];
 
@@ -39,6 +49,7 @@ function sectionLabel(kind: string): string {
 }
 
 function statusBadge(m: ModelStatus): { label: string; cls: string } {
+  if (m.source === 'api') return { label: 'آماده استفاده', cls: 'bg-emerald-100 text-emerald-800' };
   if (m.complete) return { label: 'نصب و تأییدشده', cls: 'bg-emerald-100 text-emerald-800' };
   if (m.active || m.state.state === 'downloading')
     return { label: 'در حال دانلود', cls: 'bg-sky-100 text-sky-800' };
@@ -56,6 +67,7 @@ function sourceBadge(m: ModelStatus): { label: string; cls: string } {
   if (m.source === 'hf') return { label: 'از هاگینگ‌فیس', cls: 'bg-violet-100 text-violet-800' };
   if (m.source === 'zip') return { label: 'از ZIP', cls: 'bg-amber-100 text-amber-800' };
   if (m.source === 'local') return { label: 'از فایل محلی', cls: 'bg-sky-100 text-sky-800' };
+  if (m.source === 'api') return { label: 'تعریف‌شده با API', cls: 'bg-teal-100 text-teal-800' };
   return { label: 'رسمی (manifest)', cls: 'bg-slate-100 text-slate-600' };
 }
 
@@ -70,6 +82,7 @@ function fileBadge(f: ModelFileStatus): { label: string; cls: string } {
 export default function ModelsPage() {
   const [models, setModels] = useState<ModelStatus[]>([]);
   const [engines, setEngines] = useState<ModelsResponse['engines']>([]);
+  const [fullEngines, setFullEngines] = useState<EngineDescriptor[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [engineErrors, setEngineErrors] = useState<Record<string, string>>({});
@@ -83,7 +96,7 @@ export default function ModelsPage() {
   const zipFileRef = useRef<HTMLInputElement | null>(null);
 
   // "add model" card
-  const [addTab, setAddTab] = useState<'hf' | 'zip' | 'file'>('hf');
+  const [addTab, setAddTab] = useState<'hf' | 'zip' | 'file' | 'api'>('hf');
   const [hfUrl, setHfUrl] = useState('');
   const [hfPreview, setHfPreview] = useState<HfPreview | null>(null);
   const [hfEngine, setHfEngine] = useState('');
@@ -95,6 +108,12 @@ export default function ModelsPage() {
   const [fileModelId, setFileModelId] = useState('');
   const [fileSourcePath, setFileSourcePath] = useState('');
   const fileModelRef = useRef<HTMLInputElement | null>(null);
+  const [apiEngine, setApiEngine] = useState('');
+  const [apiModelId, setApiModelId] = useState('');
+  const [apiConfig, setApiConfig] = useState<{
+    engineId: string;
+    values: Record<string, unknown>;
+  } | null>(null);
   const [addMessage, setAddMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   const defaultEngine = engines[0]?.id ?? '';
@@ -116,6 +135,21 @@ export default function ModelsPage() {
     (m) => m.engine_id === selectedFileEngine && m.model_id === fileModelId.trim() && !m.custom,
   );
   const hasSummarizeEngine = engines.some((e) => e.kind === 'summarize');
+  const apiEngines = fullEngines.filter((e) => e.api_model && e.api_model.params.length > 0);
+  const selectedApiEngine =
+    apiEngines.find((e) => e.id === apiEngine) ?? apiEngines[0] ?? null;
+  const apiSchema: Record<string, ParamSchema> = {};
+  if (selectedApiEngine?.api_model) {
+    for (const key of selectedApiEngine.api_model.params) {
+      const schema = selectedApiEngine.params[key];
+      if (schema) apiSchema[key] = schema;
+    }
+  }
+  const apiDefaults = defaultsForSchema(apiSchema);
+  const apiValues =
+    apiConfig && selectedApiEngine && apiConfig.engineId === selectedApiEngine.id
+      ? apiConfig.values
+      : apiDefaults;
 
   const applyList = useCallback((res: ModelsResponse) => {
     setModels(res.models);
@@ -140,7 +174,10 @@ export default function ModelsPage() {
         // Scan the engines directory first so a newly installed engine (e.g. the
         // summarization engine) appears without restarting the host.
         const scanned = await scanEngines();
-        if (!cancelled) setEngineErrors(scanned.errors);
+        if (!cancelled) {
+          setEngineErrors(scanned.errors);
+          setFullEngines(scanned.engines);
+        }
       } catch {
         // An older host or a scan error must not block loading the model list.
       }
@@ -180,6 +217,7 @@ export default function ModelsPage() {
     try {
       const res = await scanEngines();
       setEngineErrors(res.errors);
+      setFullEngines(res.engines);
       await refresh();
       const invalid = Object.entries(res.errors);
       if (invalid.length > 0) {
@@ -302,6 +340,46 @@ export default function ModelsPage() {
       setFileModelId('');
       setFileSourcePath('');
       if (fileModelRef.current) fileModelRef.current.value = '';
+      await refresh();
+    } catch (e) {
+      setAddMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleApiInstall() {
+    const engine = selectedApiEngine;
+    if (!engine?.api_model) {
+      setAddMessage({ ok: false, text: 'هسته‌ای با پشتیبانی مدل API انتخاب کنید.' });
+      return;
+    }
+    const missing = engine.api_model.required.filter((key) => {
+      const value = apiValues[key];
+      return value === undefined || value === null || (typeof value === 'string' && !value.trim());
+    });
+    if (missing.length > 0) {
+      const labels = missing.map((key) => {
+        const schema = engine.params[key];
+        return schema ? paramLabel(key, schema) : key;
+      });
+      setAddMessage({ ok: false, text: `فیلدهای الزامی را پر کنید: ${labels.join('، ')}` });
+      return;
+    }
+    setBusy('add:api-install');
+    setAddMessage(null);
+    try {
+      const st = await installApiModel(
+        engine.id,
+        apiModelId.trim() || null,
+        cleanDefaultsParams(engine, apiValues),
+      );
+      setAddMessage({
+        ok: true,
+        text: `مدل API «${st.model_id}» اضافه شد و در انتخابگر مدل بخش‌ها در دسترس است.`,
+      });
+      setApiModelId('');
+      setApiConfig(null);
       await refresh();
     } catch (e) {
       setAddMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
@@ -437,6 +515,7 @@ export default function ModelsPage() {
   function renderCard(m: ModelStatus) {
     const badge = statusBadge(m);
     const modelKey = `${m.engine_id}/${m.model_id}`;
+    const isApiModel = m.source === 'api';
     const partial = m.files.reduce((s, f) => s + f.partial_bytes, 0);
     const src = sourceBadge(m);
     // `state.downloaded_bytes` already includes the bytes of the file being downloaded (written
@@ -458,7 +537,9 @@ export default function ModelsPage() {
           )}
           <span className={`rounded px-2 py-0.5 text-xs font-medium ${badge.cls}`}>{badge.label}</span>
           <span className={`rounded px-2 py-0.5 text-xs ${src.cls}`}>{src.label}</span>
-          <span className="text-xs text-slate-500">حجم کل: {formatBytes(m.total_bytes)}</span>
+          {!isApiModel && (
+            <span className="text-xs text-slate-500">حجم کل: {formatBytes(m.total_bytes)}</span>
+          )}
         </div>
 
         <dl className="mt-3 grid grid-cols-1 gap-1 text-sm sm:grid-cols-2">
@@ -468,18 +549,22 @@ export default function ModelsPage() {
           </div>
           {m.source_url && (
             <div className="sm:col-span-2">
-              <dt className="inline text-slate-500">منبع: </dt>
+              <dt className="inline text-slate-500">
+                {isApiModel ? 'آدرس API: ' : 'منبع: '}
+              </dt>
               <dd className="inline break-all font-mono text-xs" dir="ltr">
                 {m.source_url}
               </dd>
             </div>
           )}
-          <div className="sm:col-span-2">
-            <dt className="inline text-slate-500">مسیر ذخیره: </dt>
-            <dd className="inline font-mono text-xs" dir="ltr">
-              {m.dir}
-            </dd>
-          </div>
+          {!isApiModel && (
+            <div className="sm:col-span-2">
+              <dt className="inline text-slate-500">مسیر ذخیره: </dt>
+              <dd className="inline font-mono text-xs" dir="ltr">
+                {m.dir}
+              </dd>
+            </div>
+          )}
         </dl>
 
         {m.state.state === 'error' && m.state.error && (
@@ -515,20 +600,22 @@ export default function ModelsPage() {
         )}
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={busy === modelKey || m.active || m.complete}
-            onClick={() => void handleDownload(m)}
-            className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
-          >
-            {m.active
-              ? 'در حال دانلود…'
-              : m.complete
-                ? 'دانلود شده است'
-                : partial > 0 || m.state.state === 'error'
-                  ? 'ادامه / تلاش مجدد دانلود'
-                  : 'دانلود مدل'}
-          </button>
+          {!isApiModel && (
+            <button
+              type="button"
+              disabled={busy === modelKey || m.active || m.complete}
+              onClick={() => void handleDownload(m)}
+              className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
+            >
+              {m.active
+                ? 'در حال دانلود…'
+                : m.complete
+                  ? 'دانلود شده است'
+                  : partial > 0 || m.state.state === 'error'
+                    ? 'ادامه / تلاش مجدد دانلود'
+                    : 'دانلود مدل'}
+            </button>
+          )}
           {m.complete && (
             <span className="text-sm text-emerald-700">
               مدل آماده استفاده در بخش‌های پردازش است.
@@ -555,9 +642,25 @@ export default function ModelsPage() {
 
         <details className="mt-4 rounded border border-slate-200 bg-slate-50 p-3">
           <summary className="cursor-pointer text-sm font-semibold">
-            فایل‌ها ({m.files.length})
+            {isApiModel ? 'تنظیمات API' : `فایل‌ها (${m.files.length})`}
           </summary>
           <div className="mt-3 space-y-3">
+            {isApiModel && m.api_config && (
+              <dl className="grid grid-cols-1 gap-1 text-sm sm:grid-cols-2">
+                {Object.entries(m.api_config).map(([key, value]) => {
+                  const schema = fullEngines.find((e) => e.id === m.engine_id)?.params[key];
+                  const label = schema ? paramLabel(key, schema) : key;
+                  return (
+                    <div key={key}>
+                      <dt className="inline text-slate-500">{label}: </dt>
+                      <dd className="inline break-all font-mono text-xs" dir="ltr">
+                        {String(value ?? '')}
+                      </dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            )}
             {m.files.map((f) => {
               const fkey = `${modelKey}/${f.name}`;
               const fb = fileBadge(f);
@@ -752,6 +855,15 @@ export default function ModelsPage() {
             }`}
           >
             فایل مدل (GGUF)
+          </button>
+          <button
+            type="button"
+            onClick={() => setAddTab('api')}
+            className={`rounded px-3 py-1.5 text-sm ${
+              addTab === 'api' ? 'bg-slate-800 text-white' : 'border border-slate-300 bg-white'
+            }`}
+          >
+            از API
           </button>
           <button
             type="button"
@@ -1050,6 +1162,76 @@ export default function ModelsPage() {
             {fileModelId.trim() && fileManifestCollision && (
               <div className="mt-2 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">
                 این شناسه مدل در manifest هسته «{selectedFileEngine}» هست؛ شناسه دیگری بدهید.
+              </div>
+            )}
+          </div>
+        )}
+
+        {addTab === 'api' && (
+          <div>
+            <p className="mb-2 text-xs text-slate-500">
+              مدلی را که روی یک API سازگار با OpenAI (سرور محلی مثل Ollama/llama.cpp server یا یک
+              سرویس ابری) در دسترس است تعریف کنید. تنظیمات اتصال همراه مدل ذخیره می‌شود و مدل
+              مثل مدل‌های دیگر در فهرست و انتخابگر مدل بخش‌ها ظاهر می‌شود.
+            </p>
+            {apiEngines.length === 0 ? (
+              <div className="rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
+                هیچ هسته‌ای در manifest خود پشتیبانی از مدل API را اعلام نکرده است. هستهٔ خلاصه‌سازی
+                (مثل <span dir="ltr" className="font-mono">llm-api</span>) را نصب و «اسکن مجدد
+                هسته‌ها» را بزنید.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-end gap-3">
+                  <label className="flex flex-col gap-1 text-xs">
+                    <span className="text-slate-600">بخش و هسته</span>
+                    <select
+                      dir="ltr"
+                      value={selectedApiEngine?.id ?? ''}
+                      onChange={(e) => setApiEngine(e.target.value)}
+                      className="min-w-44 rounded border border-slate-300 bg-white px-2 py-1 text-sm"
+                    >
+                      {apiEngines.map((e) => (
+                        <option key={e.id} value={e.id}>
+                          {e.id} ({sectionLabel(e.kind)})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs">
+                    <span className="text-slate-600">شناسه مدل (اختیاری)</span>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      placeholder="خودکار از نام مدل"
+                      value={apiModelId}
+                      onChange={(e) => setApiModelId(e.target.value)}
+                      className="min-w-44 rounded border border-slate-300 px-2 py-1 font-mono text-xs"
+                    />
+                  </label>
+                </div>
+                {selectedApiEngine && Object.keys(apiSchema).length > 0 && (
+                  <ParamForm
+                    schema={apiSchema}
+                    values={apiValues}
+                    onChange={(values) =>
+                      setApiConfig({ engineId: selectedApiEngine.id, values })
+                    }
+                  />
+                )}
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={busy === 'add:api-install' || !selectedApiEngine}
+                    onClick={() => void handleApiInstall()}
+                    className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
+                  >
+                    {busy === 'add:api-install' ? 'در حال افزودن…' : 'افزودن مدل API'}
+                  </button>
+                  <span className="text-xs text-slate-500">
+                    مدل به‌عنوان مدل سفارشی همان هسته ثبت می‌شود؛ کلید API در پاسخ‌ها ماسک می‌شود.
+                  </span>
+                </div>
               </div>
             )}
           </div>

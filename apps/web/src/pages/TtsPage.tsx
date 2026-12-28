@@ -20,7 +20,7 @@ import { useJobStream } from '../hooks/useJobStream';
 import { useTerminalJobSync } from '../hooks/useTerminalJobSync';
 import { useLiveAudio } from '../hooks/useLiveAudio';
 import { useUpload } from '../hooks/useUpload';
-import { AUDIO_FILE_ACCEPT, cleanParams, modelFileNames } from '../lib/params';
+import { AUDIO_FILE_ACCEPT, cleanParams, engineFormParams, modelFileNames } from '../lib/params';
 import { copyText } from '../lib/download';
 import { formatBytes } from '../lib/format';
 import type { ArtifactSummary, Job } from '../types/api';
@@ -145,7 +145,7 @@ export default function TtsPage() {
             {sel.engine && (
               <div className="mt-4">
                 <ParamForm
-                  schema={sel.engine.params}
+                  schema={engineFormParams(sel.engine, sel.modelId)}
                   values={params}
                   onChange={paramCtl.setValues}
                   disabled={stream.starting}

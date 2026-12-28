@@ -1,11 +1,37 @@
 // Engine manifest helpers: defaults, accepted input kinds, audio rate, file accept strings.
 import type { EngineDescriptor, ParamSchema } from '../types/api';
 
-export function defaultParams(engine: EngineDescriptor | null | undefined): Record<string, unknown> {
+export function defaultsForSchema(
+  schema: Record<string, ParamSchema>,
+): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  if (!engine) return out;
+  for (const [key, s] of Object.entries(schema)) {
+    if (s.default !== undefined) out[key] = s.default;
+  }
+  return out;
+}
+
+export function defaultParams(engine: EngineDescriptor | null | undefined): Record<string, unknown> {
+  if (!engine) return {};
+  return defaultsForSchema(engine.params);
+}
+
+/**
+ * Params to show in the section page form: fields provided by the selected API model (manifest
+ * `api_model.params`, e.g. base_url/model_name/api_key) are set by that model, not per job.
+ */
+export function engineFormParams(
+  engine: EngineDescriptor | null | undefined,
+  modelId: string,
+): Record<string, ParamSchema> {
+  if (!engine) return {};
+  const api = engine.api_model;
+  const model = engine.models.find((m) => m.id === modelId);
+  if (!api || !model || model.source !== 'api') return engine.params;
+  const hidden = new Set(api.params);
+  const out: Record<string, ParamSchema> = {};
   for (const [key, schema] of Object.entries(engine.params)) {
-    if (schema.default !== undefined) out[key] = schema.default;
+    if (!hidden.has(key)) out[key] = schema;
   }
   return out;
 }
