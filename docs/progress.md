@@ -427,7 +427,7 @@ build exit=0
 - **نوع `translate` و پایپ‌لاین:** افزودن به `VALID_KINDS` پایتون، schema پایپ‌لاین، manifest Rust و ساخت Artifact متنی؛ پایپ‌لاین‌ها با هستهٔ `translate` کار می‌کنند.
 - **UI:** صفحهٔ جدید `/translate` (`TranslatePage.tsx`) با انتخاب زبان‌ها/جابه‌جایی، فرم کامل پارامترها، ورودی متن یا کتابخانه، partial، خروجی قابل ویرایش و کپی/TXT/JSON/ارسال به…، هشدار addon نصب‌نشده با لینک `/models`؛ فهرست جمع‌شونده/قابل‌جست‌وجوی بسته‌های زبانی با وضعیت/پیشرفت/دریافت/حذف در صفحهٔ مدل‌ها؛ `ParamForm` با `option_labels`؛ افزودن «ترجمه» به ناوبری، صفحهٔ اصلی، دسته‌های مدل‌ها، ویرایشگر پایپ‌لاین و ورودی متنی پایپ‌لاین.
 - **مستندات/بسته‌بندی:** READMEها، `docs/architecture.md`، `docs/add-engine.md`، `docs/deps.lock.md`، `LICENSE_NOTICES.md`، `install-engines.sh`، `ENGINE_IDS` و smoke test بستهٔ انتشار برای هستهٔ جدید به‌روزرسانی شدند.
-- **اجرانشده:** بدون شل؛ `cargo fmt/clippy/test`، `pytest` و `npm run lint && npm run build` از طریق CI بررسی می‌شوند؛ `Cargo.lock` و manifest با workflow موقت تولید شد و pin اپ روی `ed16162` است.
+- **اجرانشده:** بدون شل؛ `cargo fmt/clippy/test`، `pytest` و `npm run lint && npm run build` از طریق CI بررسی می‌شوند؛ `Cargo.lock` و manifest با workflow موقت تولید شد و pin اپ روی `b304051` است.
 
 ---
 
