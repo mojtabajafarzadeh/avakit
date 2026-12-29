@@ -4,9 +4,9 @@ Local offline web app on Linux/WSL for Persian/English speech and text processin
 
 | Section | Input | Output | Engines |
 |---|---|---|---|
-| STT | audio file, browser microphone | text + timings | `tinyasr` (`en-fa`, `shenava-rizeh-v1.6`) |
+| STT | audio file, browser microphone, system/tab audio | text + timings | `tinyasr` (`en-fa`, `shenava-rizeh-v1.6`) |
 | TTS | text | audio | `pokka` (`pokka-mini-q8`) |
-| Denoise | audio | cleaned audio | `dpdfnet` (DPDFNet via sherpa-onnx) |
+| Denoise | audio, live microphone/system audio | cleaned audio | `dpdfnet` (DPDFNet via sherpa-onnx) |
 | OCR | image, PDF | text + line boxes | `bina` (Bina 0.4 Microscopy Rust, CC BY-NC 4.0) |
 | Summarize | text | summary | `llm-api` (OpenAI-compatible API/local server), `llama` (built-in llama.cpp, GGUF `qwen2.5-1.5b-instruct-q4-k-m`) |
 
@@ -103,6 +103,23 @@ kept per browser tab (sessionStorage). Every `/api/*` call except `/api/health` 
 Engines are installed as folders `~/.local/share/avakit/engines/<id>/engine.json` + executable and are discovered with
 `POST /api/engines/scan` (the «اسکن مجدد» button) without rebuilding or restarting the host; see
 `<avakit-core>/docs/add-engine.md`.
+
+### Live microphone and system/tab audio
+
+In the live modes of `/stt` and `/denoise` you can choose the audio source:
+
+- **میکروفون من** (default): browser microphone only, as before.
+- **صدای سیستم / تب ویدیوکال**: share a browser tab (for example a video-call tab) or screen with
+  **Share audio / اشتراک صدا** enabled; the other participants' audio is captured instead of the microphone.
+- **میکروفون + صدای سیستم (ترکیبی)**: both streams are mixed to mono (50/50) and sent to the engine; headphones
+  are recommended so speaker audio does not re-enter through the microphone.
+
+Capture stays entirely in the browser (`getDisplayMedia` / `getUserMedia`) and is sent as the same mono PCM over
+`/ws/mic`; no core or server setting changes. System audio requires a desktop browser that offers screen/tab audio
+capture (Chrome/Edge desktop on `localhost`); audio from native apps that the OS/browser does not expose cannot be
+captured. Stopping the browser's share bar ends the live job and saves the output up to that point. On `/denoise`,
+«پخش زندهٔ خروجی تمیز» defaults to on for the microphone and off for system/mixed sources so the call audio is not
+heard twice. The selected source is remembered in `localStorage`.
 
 Models are installed on the `/models` page. The simplest way is the «افزودن مدل» card at the top:
 

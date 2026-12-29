@@ -20,7 +20,7 @@
 - UI: React + TypeScript + Tailwind در `apps/web/`، در مرورگر روی `http://localhost:<port>` باز می‌شود.
 - Host: Python 3.12 + FastAPI + Uvicorn + WebSocket + SQLite در `apps/server/avakit/` با چهار لایه presentation/application/domain/infrastructure و portها در `application/ports.py`.
 - هسته‌ها: Rust sidecar طبق Engine Protocol v1 و `engine.json`: `tinyasr` (vendor VoxaLocal `8d642644`)، `pokka` (`pokka-core` 1.0.5 از `bgub/pokka` `13eb32da...`)، `dpdfnet` (`sherpa-onnx` 2.0.4)، `bina` (ریپوی جدا `avakit-engine-bina` بر اساس `Reza2kn/Bina-0.4-Microscopy-Rust` sha `126d4cc0...`).
-- ضبط میکروفون فقط در مرورگر (`getUserMedia` روی `localhost`) و ارسال PCM با WebSocket؛ هیچ cpal/sounddevice/libasound2-dev.
+- ضبط میکروفون و صدای سیستم/تب ویدیوکال فقط در مرورگر (`getUserMedia` و `getDisplayMedia` با اشتراک صدا روی `localhost`) و ارسال PCM مونو با WebSocket؛ در حالت ترکیبی دو جریان در مرورگر با `GainNode` مخلوط می‌شوند؛ هیچ cpal/sounddevice/libasound2-dev در host نیست و ضبط صدای native همچنان در مرورگر/سیستم‌عامل محدود است.
 - decode و resample صوت در host پایتون با `ffmpeg` (سند 008).
 - رندر PDF در host پایتون با `pypdfium2` 5.16.0 (همراه با لایسنس‌های PDFium در notices).
 - از نسخه ۱ حذف شد: hotkey سراسری، پنجره شناور، installer NSIS/WebView2، `.exe`.

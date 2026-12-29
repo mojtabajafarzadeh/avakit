@@ -16,6 +16,7 @@ import NoEngineNotice from '../components/NoEngineNotice';
 import ModelWarning from '../components/ModelWarning';
 import Waveform from '../components/Waveform';
 import AudioPlayer from '../components/AudioPlayer';
+import LiveSourcePicker from '../components/LiveSourcePicker';
 import { useEngines } from '../hooks/useEngines';
 import { useModels } from '../hooks/useModels';
 import { useUpload } from '../hooks/useUpload';
@@ -26,6 +27,8 @@ import { useTerminalJobSync } from '../hooks/useTerminalJobSync';
 import { useMicSession } from '../hooks/useMicSession';
 import { useMicSettings } from '../hooks/useMicSettings';
 import { useLiveAudio } from '../hooks/useLiveAudio';
+import { useLiveSource } from '../hooks/useLiveSource';
+import type { LiveSource } from '../audio/mic';
 import { AUDIO_FILE_ACCEPT, cleanParams, engineAudioRate, engineFormParams, modelFileNames } from '../lib/params';
 import { formatBytes, formatDuration } from '../lib/format';
 import type { ArtifactSummary, Job } from '../types/api';
@@ -45,6 +48,7 @@ export default function DenoisePage() {
   const { engines, errors } = useEngines();
   const { models } = useModels();
   const micSettings = useMicSettings();
+  const liveSource = useLiveSource();
   const sel = useEngineSelection(engines, 'denoise');
   const paramCtl = useEngineParams(sel.engine);
   const params = paramCtl.values;
@@ -55,11 +59,20 @@ export default function DenoisePage() {
   const upload = useUpload();
   const [libArtifact, setLibArtifact] = useState<ArtifactSummary | null>(null);
   const audio = useLiveAudio();
+  const { push: pushLiveAudio, setMuted: setAudioMuted, reset: resetAudio } = audio;
+  const [livePlayback, setLivePlayback] = useState(() => liveSource.source === 'mic');
 
-  const stream = useJobStream({ onAudio: audio.push });
-  const mic = useMicSession(() => undefined, audio.push);
+  const stream = useJobStream({ onAudio: pushLiveAudio });
+  const mic = useMicSession(() => undefined, pushLiveAudio);
   const [micJob, setMicJob] = useState<Job | null>(null);
   const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (mic.phase !== 'connecting' && mic.phase !== 'recording' && mic.phase !== 'finishing') {
+      return;
+    }
+    setAudioMuted(!livePlayback);
+  }, [livePlayback, mic.phase, setAudioMuted]);
 
   useEffect(() => {
     if (mic.phase !== 'recording') return;
@@ -161,7 +174,8 @@ export default function DenoisePage() {
 
   async function startFileJob() {
     if (!sel.engine) return;
-    audio.reset();
+    setAudioMuted(false);
+    resetAudio();
     const inputs = upload.upload
       ? [{ type: 'audio' as const, upload_id: upload.upload.id }]
       : libArtifact
@@ -177,20 +191,31 @@ export default function DenoisePage() {
     });
   }
 
-  async function startMic() {
+  function startMic() {
     if (!sel.engine) return;
     setMicJob(null);
-    await audio.unlock(targetRate);
-    await mic.start({
+    setAudioMuted(!livePlayback);
+    // Call mic.start first (it acquires getUserMedia/getDisplayMedia synchronously inside the
+    // click gesture); audio.unlock is started without awaiting so it stays in the gesture too.
+    void mic.start({
       engine_id: sel.engine.id,
       model_id: sel.engine.models.length > 0 ? sel.modelId : null,
       params: cleanParams(params),
       deviceLabel: micSettings.mic_device_label,
+      source: liveSource.source,
     });
+    void audio.unlock(targetRate);
+  }
+
+  function changeLiveSource(next: LiveSource) {
+    if (next !== 'mic' && !liveSource.systemSupported) return;
+    liveSource.setSource(next);
+    setLivePlayback(next === 'mic');
   }
 
   function resetAll() {
-    audio.reset();
+    setAudioMuted(false);
+    resetAudio();
     stream.reset();
     mic.reset();
     setMicJob(null);
@@ -204,7 +229,7 @@ export default function DenoisePage() {
   return (
     <Layout
       title="نویز کنسلینگ (Denoise)"
-      subtitle="نویز صدای ضبط‌شده را حذف کنید و نتیجه تمیز را بشنوید، ببینید و ذخیره کنید."
+      subtitle="نویز صدای ضبط‌شده یا زنده (میکروفون/صدای سیستم) را حذف کنید و نتیجه تمیز را بشنوید، ببینید و ذخیره کنید."
       currentPath="/denoise"
     >
       {Object.keys(errors).length > 0 && (
@@ -276,7 +301,7 @@ export default function DenoisePage() {
               mode === 'mic' ? 'bg-slate-800 text-white' : 'border border-slate-300 bg-white'
             }`}
           >
-            میکروفون (زنده)
+            میکروفون / صدای سیستم (زنده)
           </button>
         </div>
 
@@ -340,8 +365,8 @@ export default function DenoisePage() {
         ) : (
           <div className="space-y-3">
             <p className="text-sm text-slate-600">
-              صوت میکروفون مرورگر به‌صورت زنده به هسته حذف نویز فرستاده می‌شود و خروجی تمیز هم‌زمان
-              پخش می‌شود.{' '}
+              صوت میکروفون یا صدای سیستم/تب ویدیوکال به‌صورت زنده به هسته حذف نویز فرستاده می‌شود و
+              در صورت روشن بودن «پخش زندهٔ خروجی تمیز»، خروجی تمیز هم‌زمان پخش می‌شود.{' '}
               {sel.engine?.params.mode && (
                 <>
                   در حالت «جریان» (
@@ -350,6 +375,30 @@ export default function DenoisePage() {
                 </>
               )}
             </p>
+            <LiveSourcePicker
+              value={liveSource.source}
+              onChange={changeLiveSource}
+              systemSupported={liveSource.systemSupported}
+              disabled={
+                mic.phase === 'connecting' ||
+                mic.phase === 'recording' ||
+                mic.phase === 'finishing'
+              }
+            />
+            <div className="space-y-1">
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={livePlayback}
+                  onChange={(e) => setLivePlayback(e.target.checked)}
+                />
+                <span>پخش زندهٔ خروجی تمیز</span>
+              </label>
+              <p className="text-xs text-slate-500">
+                برای میکروفون به‌طور پیش‌فرض روشن و برای صدای سیستم/ترکیبی به‌طور پیش‌فرض خاموش است
+                تا صدای ویدیوکال دوبار شنیده نشود؛ خروجی نهایی در هر حال ذخیره می‌شود.
+              </p>
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               {mic.phase === 'idle' || mic.phase === 'closed' ? (
                 <button
@@ -459,7 +508,7 @@ export default function DenoisePage() {
             {beforeMediaUrl && <AudioPlayer src={beforeMediaUrl} label="پخش ورودی اصلی (A)" />}
             {mode === 'mic' && (
               <p className="text-xs text-slate-500">
-                صدای خام میکروفون هنگام ضبط پخش نمی‌شود؛ پس از پایان، فقط خروجی تمیز پخش و ذخیره
+                صدای خام ورودی هنگام ضبط پخش نمی‌شود؛ پس از پایان، خروجی تمیز ذخیره و قابل پخش
                 می‌شود.
               </p>
             )}

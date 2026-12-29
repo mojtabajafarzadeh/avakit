@@ -11,6 +11,7 @@ import JobStatusBar from '../components/JobStatusBar';
 import SendToMenu from '../components/SendToMenu';
 import NoEngineNotice from '../components/NoEngineNotice';
 import ModelWarning from '../components/ModelWarning';
+import LiveSourcePicker from '../components/LiveSourcePicker';
 import { useEngines } from '../hooks/useEngines';
 import { useModels } from '../hooks/useModels';
 import { useUpload } from '../hooks/useUpload';
@@ -20,6 +21,7 @@ import { useJobStream } from '../hooks/useJobStream';
 import { useTerminalJobSync } from '../hooks/useTerminalJobSync';
 import { useMicSession } from '../hooks/useMicSession';
 import { useMicSettings } from '../hooks/useMicSettings';
+import { useLiveSource } from '../hooks/useLiveSource';
 import { AUDIO_FILE_ACCEPT, cleanParams, engineFormParams, modelFileNames } from '../lib/params';
 import { copyText } from '../lib/download';
 import { formatBytes, formatDuration } from '../lib/format';
@@ -35,6 +37,7 @@ export default function SttPage() {
   const { engines, errors } = useEngines();
   const { models } = useModels();
   const micSettings = useMicSettings();
+  const liveSource = useLiveSource();
   const sel = useEngineSelection(engines, 'stt');
   const paramCtl = useEngineParams(sel.engine);
   const params = paramCtl.values;
@@ -151,6 +154,7 @@ export default function SttPage() {
       model_id: sel.engine.models.length > 0 ? sel.modelId : null,
       params: p,
       deviceLabel: micSettings.mic_device_label,
+      source: liveSource.source,
     });
   }
 
@@ -165,7 +169,7 @@ export default function SttPage() {
   return (
     <Layout
       title="صدا به متن (STT)"
-      subtitle="فایل صوتی یا میکروفون مرورگر را به متن فارسی/انگلیسی با زمان‌بندی تبدیل کنید."
+      subtitle="فایل صوتی، میکروفون یا صدای سیستم (مثلاً تب ویدیوکال) را به متن فارسی/انگلیسی با زمان‌بندی تبدیل کنید."
       currentPath="/stt"
     >
       {Object.keys(errors).length > 0 && (
@@ -237,7 +241,7 @@ export default function SttPage() {
               mode === 'mic' ? 'bg-slate-800 text-white' : 'border border-slate-300 bg-white'
             }`}
           >
-            میکروفون (زنده)
+            میکروفون / صدای سیستم (زنده)
           </button>
         </div>
 
@@ -301,9 +305,20 @@ export default function SttPage() {
         ) : (
           <div className="space-y-3">
             <p className="text-sm text-slate-600">
-              صوت از مرورگر ضبط و به‌صورت PCM خام از طریق WebSocket به سرور محلی فرستاده می‌شود.
-              میکروفون فقط روی <span className="font-mono">localhost</span> در دسترس است.
+              صوت از مرورگر (میکروفون، صدای سیستم/تب ویدیوکال یا ترکیب آن‌ها) ضبط و به‌صورت PCM خام
+              از طریق WebSocket به سرور محلی فرستاده می‌شود. دسترسی به میکروفون و صدای سیستم فقط روی{' '}
+              <span className="font-mono">localhost</span> در دسترس است.
             </p>
+            <LiveSourcePicker
+              value={liveSource.source}
+              onChange={liveSource.setSource}
+              systemSupported={liveSource.systemSupported}
+              disabled={
+                mic.phase === 'connecting' ||
+                mic.phase === 'recording' ||
+                mic.phase === 'finishing'
+              }
+            />
             <div className="flex flex-wrap items-center gap-2">
               {mic.phase === 'idle' || mic.phase === 'closed' ? (
                 <button

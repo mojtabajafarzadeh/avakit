@@ -114,16 +114,15 @@ export class StreamingWavPlayer {
     const bytes = b64ToBytes(pcm16B64);
     this.chunks.push(bytes);
     this.received += bytes.length;
+    if (rate) this.rate = rate;
+    if (this.muted) return;
     if (!this.ctx) {
       try {
         this.ctx = new AudioContext();
       } catch {
         return;
       }
-      this.rate = rate;
     }
-    if (rate) this.rate = rate;
-    if (this.muted) return;
     const ctx = this.ctx;
     if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
     const f32 = pcm16BytesToFloat32(bytes);
@@ -153,6 +152,7 @@ export class StreamingWavPlayer {
       }
     }
     this.sources = [];
+    if (muted) this.nextTime = 0;
   }
 
   get receivedBytes(): number {
@@ -191,6 +191,7 @@ export class StreamingWavPlayer {
     this.chunks = [];
     this.received = 0;
     this.nextTime = 0;
+    this.muted = false;
   }
 }
 

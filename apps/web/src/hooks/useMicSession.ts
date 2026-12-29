@@ -1,7 +1,14 @@
-// Live microphone session over /ws/mic: sends raw f32le PCM frames, receives job events.
+// Live audio session over /ws/mic: sends raw f32le PCM frames, receives job events.
+// Supports microphone, system/tab audio (getDisplayMedia) and a mixed microphone + system source.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { wsUrlFor } from '../api/client';
-import { startMicCapture, type MicCapture } from '../audio/mic';
+import {
+  acquireLiveAudio,
+  startLiveCapture,
+  type LiveAudioInput,
+  type LiveCapture,
+  type LiveSource,
+} from '../audio/mic';
 import type { JobEvent } from '../api/jobs';
 import type { Job } from '../types/api';
 
@@ -14,6 +21,8 @@ export interface MicStartOptions {
   params?: Record<string, unknown>;
   rate?: number;
   deviceLabel?: string;
+  /** Audio source captured by the browser (default: microphone only). */
+  source?: LiveSource;
   /** Called with each captured Float32 mono chunk before it is sent (for A/B "before" audio). */
   onRawSamples?: (samples: Float32Array) => void;
 }
@@ -60,8 +69,11 @@ export function useMicSession(
 ): UseMicSessionResult {
   const [state, setState] = useState<MicSessionState>(INITIAL);
   const wsRef = useRef<WebSocket | null>(null);
-  const capRef = useRef<MicCapture | null>(null);
-  // Incremented whenever the capture is cleaned up/reset: a `startMicCapture` that resolves
+  const capRef = useRef<LiveCapture | null>(null);
+  const acqRef = useRef<LiveAudioInput | null>(null);
+  const systemEndedRef = useRef<{ track: MediaStreamTrack; handler: () => void } | null>(null);
+  const startedRef = useRef(false);
+  // Incremented whenever the capture is cleaned up/reset: an acquisition/capture that resolves
   // after a stop/cancel/reset must stop itself instead of becoming the active capture.
   const genRef = useRef(0);
   const onEventRef = useRef(onEvent);
@@ -72,8 +84,30 @@ export function useMicSession(
     onAudioRef.current = onAudio;
   }, [onEvent, onAudio]);
 
+  const clearSystemEnded = useCallback(() => {
+    const current = systemEndedRef.current;
+    if (!current) return;
+    systemEndedRef.current = null;
+    try {
+      current.track.removeEventListener('ended', current.handler);
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const cleanupCapture = useCallback(async () => {
     genRef.current += 1;
+    startedRef.current = false;
+    clearSystemEnded();
+    const acq = acqRef.current;
+    acqRef.current = null;
+    if (acq) {
+      try {
+        acq.stop();
+      } catch {
+        // ignore
+      }
+    }
     const cap = capRef.current;
     capRef.current = null;
     if (cap) {
@@ -83,7 +117,7 @@ export function useMicSession(
         // ignore
       }
     }
-  }, []);
+  }, [clearSystemEnded]);
 
   useEffect(() => {
     return () => {
@@ -96,23 +130,126 @@ export function useMicSession(
     };
   }, [cleanupCapture]);
 
+  const stop = useCallback(() => {
+    void cleanupCapture();
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'end' }));
+      setState((s) => ({ ...s, phase: 'finishing' }));
+    } else {
+      setState((s) => ({ ...s, phase: 'closed' }));
+    }
+  }, [cleanupCapture]);
+
+  const cancel = useCallback(() => {
+    void cleanupCapture();
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'cancel' }));
+      setState((s) => ({ ...s, phase: 'finishing' }));
+    } else {
+      setState((s) => ({ ...s, phase: 'closed' }));
+    }
+  }, [cleanupCapture]);
+
+  const reset = useCallback(() => {
+    void cleanupCapture();
+    try {
+      wsRef.current?.close();
+    } catch {
+      // ignore
+    }
+    wsRef.current = null;
+    setState(INITIAL);
+  }, [cleanupCapture]);
+
   const start = useCallback(
     async (opts: MicStartOptions) => {
-      await cleanupCapture();
+      const source = opts.source ?? 'mic';
+      // getDisplayMedia/getUserMedia must be invoked directly from the click handler, before
+      // any await or WebSocket work; acquire the streams now and hold them until capture starts.
+      const acquisitionPromise = acquireLiveAudio(source, opts.deviceLabel);
+
+      // Stop any previous session and advance the generation before awaiting acquisition.
+      genRef.current += 1;
+      const gen = genRef.current;
+      startedRef.current = false;
+      clearSystemEnded();
+      const oldAcq = acqRef.current;
+      acqRef.current = null;
+      if (oldAcq) {
+        try {
+          oldAcq.stop();
+        } catch {
+          // ignore
+        }
+      }
+      const oldCap = capRef.current;
+      capRef.current = null;
+      if (oldCap) {
+        void oldCap.stop().catch(() => undefined);
+      }
       try {
         wsRef.current?.close();
       } catch {
         // ignore
       }
       setState({ ...INITIAL, phase: 'connecting' });
-      const gen = genRef.current;
       const rate = opts.rate ?? 16000;
       const onRaw = opts.onRawSamples;
+
+      let acquired: LiveAudioInput;
+      try {
+        acquired = await acquisitionPromise;
+      } catch (e) {
+        if (genRef.current === gen) {
+          setState((s) => ({
+            ...s,
+            phase: 'closed',
+            error: {
+              code: 'mic_error',
+              message: e instanceof Error ? e.message : String(e),
+            },
+          }));
+        }
+        return;
+      }
+      if (genRef.current !== gen) {
+        acquired.stop();
+        return;
+      }
+      acqRef.current = acquired;
+
+      const systemTrack = acquired.systemStream?.getAudioTracks()[0] ?? null;
+      if (systemTrack) {
+        const handler = () => {
+          if (genRef.current !== gen) return;
+          if (startedRef.current) {
+            // Sharing stopped from the browser bar: finish the job and keep output so far.
+            stop();
+          } else {
+            void cleanupCapture();
+            try {
+              wsRef.current?.close();
+            } catch {
+              // ignore
+            }
+            setState((s) => ({ ...s, phase: 'closed' }));
+          }
+        };
+        systemTrack.addEventListener('ended', handler);
+        systemEndedRef.current = { track: systemTrack, handler };
+      }
+      if (genRef.current !== gen) {
+        void cleanupCapture();
+        return;
+      }
 
       let ws: WebSocket;
       try {
         ws = new WebSocket(wsUrlFor('/ws/mic'));
       } catch (e) {
+        void cleanupCapture();
         setState((s) => ({
           ...s,
           phase: 'closed',
@@ -144,6 +281,7 @@ export function useMicSession(
           );
         };
         ws.onerror = () => {
+          if (genRef.current === gen) void cleanupCapture();
           setState((s) => ({
             ...s,
             phase: 'closed',
@@ -152,22 +290,38 @@ export function useMicSession(
           done();
         };
         ws.onclose = (e: CloseEvent) => {
-          // If the socket closed before `mic://started` (invalid token 4401, bad handshake,
-          // server down), leave the 'connecting' phase so the UI shows the error and can retry.
+          if (genRef.current === gen) void cleanupCapture();
+          // If the socket closed early (invalid token 4401, bad handshake, server down),
+          // leave the 'connecting' phase so the UI shows the error and can retry.
           setState((s) => {
-            if (s.phase !== 'connecting') return s;
-            const message =
-              e.code === 4401
-                ? 'توکن نشست نامعتبر است؛ توکن را از منوی بالا وارد کنید.'
-                : e.code === 4400
-                  ? 'درخواست شروع ضبط نامعتبر بود.'
-                  : 'اتصال WebSocket صوت بسته شد.';
+            if (s.phase === 'closed') return s;
+            if (s.phase === 'connecting') {
+              const message =
+                e.code === 4401
+                  ? 'توکن نشست نامعتبر است؛ توکن را از منوی بالا وارد کنید.'
+                  : e.code === 4400
+                    ? 'درخواست شروع ضبط نامعتبر بود.'
+                    : 'اتصال WebSocket صوت بسته شد.';
+              return {
+                ...s,
+                phase: 'closed',
+                error: s.error ?? {
+                  code: e.code === 4401 ? 'forbidden' : 'connect_failed',
+                  message,
+                },
+              };
+            }
+            if (s.phase === 'finishing') {
+              return { ...s, phase: 'closed' };
+            }
+            // Recording was interrupted by the host closing the socket; release capture in
+            // onclose's cleanupCapture above and let the job polling fetch the result.
             return {
               ...s,
               phase: 'closed',
               error: s.error ?? {
-                code: e.code === 4401 ? 'forbidden' : 'connect_failed',
-                message,
+                code: 'connect_failed',
+                message: 'اتصال WebSocket صوت بسته شد.',
               },
             };
           });
@@ -185,6 +339,13 @@ export function useMicSession(
           if (event === 'mic://started') {
             const negotiatedRate = typeof ev.rate === 'number' ? ev.rate : rate;
             const jobId = String(ev.job_id ?? '');
+            done();
+            const input = acqRef.current;
+            if (genRef.current !== gen || !input) {
+              // Stopped/cancelled while the handshake was in progress.
+              return;
+            }
+            startedRef.current = true;
             setState((s) => ({
               ...s,
               phase: 'recording',
@@ -195,11 +356,9 @@ export function useMicSession(
               provisional: '',
               progress: null,
             }));
-            done();
-            // Start capturing only after the host is ready for PCM.
-            startMicCapture({
+            // Start capturing only after the host is ready for PCM and the rate is negotiated.
+            startLiveCapture(input, {
               targetRate: negotiatedRate,
-              deviceLabel: opts.deviceLabel,
               onSamples: (buf) => {
                 if (ws.readyState === WebSocket.OPEN) {
                   ws.send(buf);
@@ -213,19 +372,34 @@ export function useMicSession(
             })
               .then((cap) => {
                 if (genRef.current !== gen) {
-                  // Stopped/cancelled/reset while getUserMedia was still pending.
+                  // Stopped/cancelled/reset while the audio graph was starting.
                   void cap.stop();
                   return;
                 }
                 capRef.current = cap;
+                acqRef.current = null;
               })
               .catch((err: unknown) => {
                 const message = err instanceof Error ? err.message : String(err);
-                setState((s) => ({ ...s, error: { code: 'mic_error', message } }));
-                try {
-                  ws.send(JSON.stringify({ type: 'cancel' }));
-                } catch {
-                  // ignore
+                if (genRef.current === gen) {
+                  acqRef.current = null;
+                  try {
+                    input.stop();
+                  } catch {
+                    // ignore
+                  }
+                  setState((s) => ({ ...s, error: { code: 'mic_error', message } }));
+                  try {
+                    ws.send(JSON.stringify({ type: 'cancel' }));
+                  } catch {
+                    // ignore
+                  }
+                } else {
+                  try {
+                    input.stop();
+                  } catch {
+                    // ignore
+                  }
                 }
                 done();
               });
@@ -243,6 +417,7 @@ export function useMicSession(
             return;
           }
           if (event === 'mic://closed') {
+            if (genRef.current === gen) void cleanupCapture();
             setState((s) => ({
               ...s,
               phase: 'closed',
@@ -286,41 +461,8 @@ export function useMicSession(
         };
       });
     },
-    [cleanupCapture],
+    [cleanupCapture, clearSystemEnded, stop],
   );
-
-  const stop = useCallback(() => {
-    void cleanupCapture();
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'end' }));
-      setState((s) => ({ ...s, phase: 'finishing' }));
-    } else {
-      setState((s) => ({ ...s, phase: 'closed' }));
-    }
-  }, [cleanupCapture]);
-
-  const cancel = useCallback(() => {
-    void cleanupCapture();
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'cancel' }));
-      setState((s) => ({ ...s, phase: 'finishing' }));
-    } else {
-      setState((s) => ({ ...s, phase: 'closed' }));
-    }
-  }, [cleanupCapture]);
-
-  const reset = useCallback(() => {
-    void cleanupCapture();
-    try {
-      wsRef.current?.close();
-    } catch {
-      // ignore
-    }
-    wsRef.current = null;
-    setState(INITIAL);
-  }, [cleanupCapture]);
 
   return { ...state, start, stop, cancel, reset };
 }

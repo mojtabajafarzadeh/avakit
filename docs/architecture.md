@@ -163,8 +163,8 @@ UI: انتخاب هسته/مدل/ورودی → FastAPI endpoint (POST /api/jobs
 - `stt → tts`
 خطا در هر مرحله خروجی مراحل قبل را حفظ می‌کند و Artifactهای ساخته‌شده در Library می‌مانند.
 
-### میکروفون در مرورگر (در نسخه ۱)
-ضبط میکروفون فقط در مرورگر با `navigator.mediaDevices.getUserMedia` روی `localhost` (Secure Context) انجام می‌شود و PCM خام f32 با WebSocket به host ارسال می‌شود. هیچ ضبط صدای native (cpal/sounddevice/libasound2-dev) در host نیست. dictation سراسری، hotkey و پنجره شناور از نسخه ۱ حذف شده‌اند.
+### میکروفون و صدای سیستم در مرورگر (در نسخه ۱)
+ضبط صدا فقط در مرورگر با `navigator.mediaDevices.getUserMedia` (میکروفون) و `getDisplayMedia` (صدای سیستم/تب ویدیوکال با گزینهٔ اشتراک صدا) روی `localhost` (Secure Context) انجام می‌شود و PCM خام مونو f32 با WebSocket به host ارسال می‌شود. هیچ ضبط صدای native (cpal/sounddevice/libasound2-dev) در host نیست. در حالت ترکیبی، دو جریان با `MediaStreamAudioSourceNode` و `GainNode` در یک `AudioContext` با وزن ۰٫۵ ترکیب و سپس با همان resampler فعلی به نرخ توافق‌شده تبدیل می‌شوند؛ صدای استریوی سیستم در AudioWorklet (و fallback با `ScriptProcessorNode`) با میانگین کانال‌ها به مونو تبدیل می‌شود. `getDisplayMedia` حتماً در کلیک کاربر و پیش از اتصال WebSocket صدا زده می‌شود؛ تِرَک ویدیوی درخواستی ضبط/نمایش نمی‌شود ولی تا پایان نشست زنده می‌ماند. قطع اشتراک از نوار مرورگر (`ended` شدن تِرَک سیستم) نشست را مرتب تمام و خروجی تا آن لحظه را ذخیره می‌کند. در صفحهٔ Denoise پخش زندهٔ خروجی تمیز برای میکروفون پیش‌فرض روشن و برای منبع‌های دارای صدای سیستم پیش‌فرض خاموش است. انتخاب منبع در `localStorage` ذخیره می‌شود. ضبط صدای اپ‌های native که مرورگر/سیستم‌عامل در اختیار نمی‌گذارد ممکن نیست. dictation سراسری، hotkey و پنجره شناور از نسخه ۱ حذف شده‌اند.
 
 ## ۷. مدیریت پروسه و خطا
 

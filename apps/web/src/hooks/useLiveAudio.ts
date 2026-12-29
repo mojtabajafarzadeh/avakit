@@ -9,6 +9,7 @@ export interface UseLiveAudioResult {
   push: (pcm16B64: string, rate: number) => void;
   reset: () => void;
   stop: () => void;
+  setMuted: (muted: boolean) => void;
   wavBlob: () => Blob | null;
   getSamples: () => Float32Array;
   receivedSamples: number;
@@ -52,6 +53,13 @@ export function useLiveAudio(): UseLiveAudioResult {
     player.stop();
   }, [player]);
 
+  const setMuted = useCallback(
+    (muted: boolean) => {
+      player.setMuted(muted);
+    },
+    [player],
+  );
+
   const wavBlob = useCallback(() => player.wavBlob(), [player]);
 
   const getSamples = useCallback(() => {
@@ -66,5 +74,5 @@ export function useLiveAudio(): UseLiveAudioResult {
     return out;
   }, []);
 
-  return { unlock, push, reset, stop, wavBlob, getSamples, receivedSamples };
+  return { unlock, push, reset, stop, setMuted, wavBlob, getSamples, receivedSamples };
 }
