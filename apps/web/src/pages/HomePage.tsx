@@ -10,6 +10,7 @@ const SECTIONS: { kind: EngineDescriptor['kind']; path: string; desc: string }[]
   { kind: 'denoise', path: '/denoise', desc: 'نویز کنسلینگ صدا با مقایسه A/B و خروجی WAV' },
   { kind: 'ocr', path: '/ocr', desc: 'تصویر یا PDF → متن فارسی + کادر خطوط' },
   { kind: 'summarize', path: '/summarize', desc: 'متن → خلاصه با API سازگار با OpenAI یا llama.cpp محلی' },
+  { kind: 'translate', path: '/translate', desc: 'متن → ترجمهٔ محلی بین زبان‌ها با بسته‌های زبانی قابل دانلود' },
 ];
 
 export default function HomePage() {
@@ -18,7 +19,7 @@ export default function HomePage() {
   return (
     <Layout
       title="آواکیت"
-      subtitle="استودیوی محلی و آفلاین صدا و متن: صدا به متن، متن به صدا، نویز کنسلینگ، تصویر به متن و خلاصه‌سازی."
+      subtitle="استودیوی محلی و آفلاین صدا و متن: صدا به متن، متن به صدا، نویز کنسلینگ، تصویر به متن، خلاصه‌سازی و ترجمه."
       currentPath="/"
     >
       {Object.keys(errors).length > 0 && (

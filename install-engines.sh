@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Thin wrapper: engines are built and installed by avakit-core (install-engines.sh).
-# Usage: ./install-engines.sh [engine ids...]   (default: tinyasr pokka dpdfnet bina llm-api llama; echo also works)
+# Usage: ./install-engines.sh [engine ids...]   (default: tinyasr pokka dpdfnet bina llm-api llama tinytranslate; echo also works)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

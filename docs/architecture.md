@@ -11,19 +11,20 @@
 
 ## ۱. نمای کلی (Context)
 
-`avakit` یک وب‌اپ محلی آفلاین است (سرور روی لینوکس/WSL اجرا می‌شود و UI در مرورگر باز می‌شود) که پنج بخش پردازش محلی دارد:
+`avakit` یک وب‌اپ محلی آفلاین است (سرور روی لینوکس/WSL اجرا می‌شود و UI در مرورگر باز می‌شود) که شش بخش پردازش محلی دارد:
 - **STT** (تبدیل گفتار به متن + زمان‌بندی)
 - **TTS** (تبدیل متن به گفتار)
 - **Denoise** (حذف نویز از صوت)
 - **OCR** (خواندن متن از تصویر/PDF)
 - **Summarize** (خلاصه‌سازی متن با API سازگار با OpenAI یا llama.cpp داخلی)
+- **Translate** (ترجمهٔ محلی متن با TinyTranslate و بسته‌های زبانی)
 
 هر بخش یک **هسته (engine)** است که به صورت **پروسه جدا (sidecar)** اجرا می‌شود. Host (Python + FastAPI + WebSocket + SQLite) هیچ کتابخانه inference را link یا import نمی‌کند. UI (React در مرورگر) هیچ منطق مخصوص هسته‌ای ندارد و فقط از manifest هر هسته برای ساخت فرم‌ها استفاده می‌کند.
 
 ```
 ┌────────────────────────────────────────────────────────────────────┐
 │  React UI (apps/web/src) ── HTTP REST + WebSocket (localhost) ──┐│
-│  /stt /denoise /tts /ocr /summarize /pipelines /library /models /settings /notices ││
+│  /stt /denoise /tts /ocr /summarize /translate /pipelines /library /models /settings /notices ││
 └──────────────────────────────┬─────────────────────────────────────┘│
                                │
 ┌──────────────────────────────▼─────────────────────────────────────┐
@@ -38,7 +39,7 @@
    ┌───────────────────────────┼───────────────────────────┬────────┐
    ▼                           ▼                           ▼        ▼
 engine-tinyasr  (stt)   engine-pokka (tts)   engine-dpdfnet (denoise)  engine-bina (ocr)
-engine-llm-api / engine-llama (summarize)
+engine-llm-api / engine-llama (summarize)   engine-tinytranslate (translate)
    (process per engine, manifest engine.json, models on disk)
 ```
 
@@ -342,9 +343,11 @@ CREATE TABLE artifacts(
   - اگر نام به `.gz` ختم نشود ولی manifest `uncompressed_sha256`/`uncompressed_size` داشته باشد (مثل `en-fa.tzf` در tinyasr که منبع URL آن `.gz` است)، منبع دانلود/import اعتبارسنجی و سپس در مسیر نهایی باز (gunzip) و بر اساس فیلدهای uncompressed تأیید می‌شود.
 - دانلود با resume: اگر `.part` وجود داشته باشد درخواست با `Range: bytes=<offset>-` ارسال می‌شود؛ پاسخ 206 با `Content-Range` سازگار ادامه می‌دهد، پاسخ 200 از صفر شروع می‌کند. اگر انتقال ناقص بماند `.part` نگه داشته می‌شود؛ اگر حجم کامل بود ولی sha256 نخورد، `.part` حذف می‌شود.
 - API:
-  - `GET /api/models` → `{engines, models}` با وضعیت کامل هر مدل، لایسنس، `commercial_use`، حجم، فایل‌ها، `state` و `active`.
+  - `GET /api/models` → `{engines, models}` با وضعیت کامل هر مدل، لایسنس، `commercial_use`، حجم، فایل‌ها، `addons` (وضعیت/پیشرفت/فایل‌های هر addon)، `state` و `active`.
   - `GET /api/models/{engine_id}/{model_id}` → همان برای یک مدل (400 `invalid_model` برای مدل ناشناخته، 404 `engine_not_found` برای هسته ناشناخته).
   - `POST /api/models/{engine_id}/{model_id}/download` با body اختیاری `{"file": "<name>"}` → شروع دانلود (فقط با این درخواست صریح)؛ پیش‌فرض در پس‌زمینه و با `?wait=true` تا پایان منتظر می‌ماند. تلاش هم‌زمان دوم → 409 `busy`.
+  - `POST /api/models/{engine_id}/{model_id}/addons/{addon_id}/download` (`?wait=true` اختیاری) → دانلود addon با همان منطق resume/verify/gzip و ذخیره در پوشهٔ مدل پایه.
+  - `DELETE /api/models/{engine_id}/{model_id}/addons/{addon_id}` → حذف فایل‌ها و state همان addon (در حین دانلود فعال → 409 `busy`).
   - `POST /api/models/{engine_id}/{model_id}/import` با `{"file": "<name>", "source_path": "/local/path"}` → کپی از فایل محلی روی همین سیستم.
   - `POST /api/models/{engine_id}/{model_id}/import-upload` (multipart: `name` + `file`) → برای مرورگر روی ویندوز که مسیر لینوکسی ندارد؛ سقف 8 GiB (مستقل از `max_upload_bytes` که فقط آپلودهای ورودی job را محدود می‌کند).
   - `POST /api/models/{engine_id}/{model_id}/import-zip` با `{"source_path": "/path/to/pack.zip"}` → نصب «model pack» از فایل zip؛ برای مسیر محلی روی سرور سقف آپلود اعمال نمی‌شود.
@@ -372,11 +375,13 @@ CREATE TABLE artifacts(
 ## ۱۲. UI
 
 - اپ React در مرورگر (`http://localhost:<port>`) با HTTP REST و WebSocket به FastAPI وصل می‌شود.
-- صفحه‌ها: `/stt`, `/denoise`, `/tts`, `/ocr`, `/summarize`, `/pipelines`, `/library`, `/models`, `/settings`, `/notices`.
+- صفحه‌ها: `/stt`, `/denoise`, `/tts`, `/ocr`, `/summarize`, `/translate`, `/pipelines`, `/library`, `/models`, `/settings`, `/notices`.
 - `/notices`: فهرست اجزای `LICENSE_NOTICES.md` و فایل‌های لایسنس PDFium/pypdfium2 (از `GET /api/notices` و `GET /api/notices/file?path=...`).
 - هر صفحه بخش: انتخاب هسته و مدل ← ورودی (میکروفون مرورگر با `getUserMedia` یا فایل یا «دریافت از Library») ← اجرا/لغو و progress ← خروجی ← «ارسال به…».
 - فرم تنظیمات هر هسته از `params` در manifest ساخته می‌شود و دکمهٔ «ذخیره به‌عنوان پیش‌فرض» مقادیر فرم را با `PUT /api/engines/{id}/defaults` ذخیره می‌کند؛ بارگذاری صفحه defaultهای ذخیره‌شده را روی defaultهای manifest سوار می‌کند.
 - صفحه Summarize: متن ورودی یا Artifact متنی از کتابخانه، متن زنده حین تولید، خروجی قابل ویرایش با کپی و دانلود TXT/JSON و «ارسال به…».
+- صفحه Translate: انتخاب زبان مبدأ/مقصد با نام‌های خوانا و دکمهٔ جابه‌جایی، فرم کامل پارامترها (شامل `option_labels`)، ورودی متن یا Artifact متنی از کتابخانه، نمایش partial، خروجی قابل ویرایش با کپی/دانلود TXT/JSON و «ارسال به…»؛ اگر addon زبان انتخاب‌شده نصب نباشد هشدار و لینک به `/models` نمایش داده می‌شود.
+- صفحه Models کارت هر مدل manifest را با فهرست جمع‌شونده و قابل‌جست‌وجوی `addons` (وضعیت، حجم، پیشرفت، دریافت/حذف) نشان می‌دهد؛ `ParamForm` برای enum از `option_labels` استفاده می‌کند.
 - همه متن‌ها RTL-aware با `dir="auto"` و فونت Vazirmatn داخل برنامه.
 - صفحه OCR: تصویر با کادر خطوط، متن قابل ویرایش RTL، کلیک روی کادر خط را highlight کند، هشدار ثابت جدول‌ها و نمادهای `+ < >`.
 - صفحه Denoise: پخش A/B، دو waveform، خروجی WAV.
@@ -387,7 +392,7 @@ CREATE TABLE artifacts(
 - `engines/<id>/engine.json` — manifest هسته‌ها
 - `models/<engine-id>/<model-id>/` — فایل‌های مدل
 - `artifacts/` — فایل‌های Artifact
-- `avakit.db` — SQLite (artifacts، pipelines، settings، history، installed_models، engine_defaults)
+- `avakit.db` — SQLite (artifacts، pipelines، settings، history، installed_models، engine_defaults، model_state، model_addon_state)
 - `logs/` — لاگ برنامه و stderr هسته‌ها
 - `uploads/` — فایل‌های آپلودشده از مرورگر
 - `tmp/` — فایل‌های موقت (PDF رندرشده، آپلود در حال انجام) که پس از پایان job پاک می‌شوند

@@ -10,7 +10,14 @@ import type { EngineDescriptor, ModelStatus, ParamSchema, Pipeline } from '../ty
 import ModelWarning from './ModelWarning';
 import ParamForm from './ParamForm';
 
-const KINDS: EngineDescriptor['kind'][] = ['stt', 'tts', 'denoise', 'ocr', 'summarize'];
+const KINDS: EngineDescriptor['kind'][] = [
+  'stt',
+  'tts',
+  'denoise',
+  'ocr',
+  'summarize',
+  'translate',
+];
 
 function emptyStep(kind: EngineDescriptor['kind'] = 'stt'): PipelineStepInput {
   return { kind, engine_id: null, model_id: null, params: {} };

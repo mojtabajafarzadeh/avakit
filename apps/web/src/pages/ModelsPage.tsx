@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { scanEngines } from '../api/engines';
 import {
   deleteInstalledModel,
+  deleteModelAddon,
   downloadModel,
+  downloadModelAddon,
   importModel,
   importModelUpload,
   importModelZip,
@@ -23,13 +25,21 @@ import { cleanDefaultsParams, defaultsForSchema, paramLabel } from '../lib/param
 import type {
   EngineDescriptor,
   HfPreview,
+  ModelAddonStatus,
   ModelFileStatus,
   ModelStatus,
   ModelsResponse,
   ParamSchema,
 } from '../types/api';
 
-const SECTION_ORDER: EngineDescriptor['kind'][] = ['stt', 'tts', 'denoise', 'ocr', 'summarize'];
+const SECTION_ORDER: EngineDescriptor['kind'][] = [
+  'stt',
+  'tts',
+  'denoise',
+  'ocr',
+  'summarize',
+  'translate',
+];
 
 function formatBytes(n: number | null | undefined): string {
   if (n === null || n === undefined) return '—';
@@ -79,6 +89,16 @@ function fileBadge(f: ModelFileStatus): { label: string; cls: string } {
   return { label: 'موجود نیست', cls: 'text-slate-500' };
 }
 
+function addonBadge(a: ModelAddonStatus): { label: string; cls: string } {
+  if (a.complete) return { label: 'نصب‌شده', cls: 'bg-emerald-100 text-emerald-800' };
+  if (a.active || a.state.state === 'downloading' || a.state.state === 'queued')
+    return { label: 'در حال دانلود', cls: 'bg-sky-100 text-sky-800' };
+  if (a.state.state === 'error') return { label: 'خطا', cls: 'bg-red-100 text-red-700' };
+  if (a.installed || a.state.state === 'partial')
+    return { label: 'ناقص', cls: 'bg-amber-100 text-amber-800' };
+  return { label: 'نصب نشده', cls: 'bg-slate-100 text-slate-600' };
+}
+
 export default function ModelsPage() {
   const [models, setModels] = useState<ModelStatus[]>([]);
   const [engines, setEngines] = useState<ModelsResponse['engines']>([]);
@@ -91,6 +111,7 @@ export default function ModelsPage() {
   const [messages, setMessages] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [pathInputs, setPathInputs] = useState<Record<string, string>>({});
   const [zipPathInputs, setZipPathInputs] = useState<Record<string, string>>({});
+  const [addonSearch, setAddonSearch] = useState<Record<string, string>>({});
   const fileInputs = useRef<Record<string, HTMLInputElement | null>>({});
   const zipInputs = useRef<Record<string, HTMLInputElement | null>>({});
   const zipFileRef = useRef<HTMLInputElement | null>(null);
@@ -120,6 +141,7 @@ export default function ModelsPage() {
   const selectedHfEngine = hfEngine || defaultEngine;
   const selectedZipEngine = zipEngine || defaultEngine;
   const selectedFileEngine = fileEngine || defaultEngine;
+  const selectedZipKind = engines.find((e) => e.id === selectedZipEngine)?.kind ?? null;
   // A manifest model with the same id already owns `<models>/<engine>/<id>/`; installing a
   // custom model under that id is rejected by the host, so warn before the user tries.
   const hfManifestCollision =
@@ -198,7 +220,13 @@ export default function ModelsPage() {
 
   // poll while a download/install is active
   const anyActive = models.some(
-    (m) => m.active || m.state.state === 'downloading' || m.state.state === 'queued',
+    (m) =>
+      m.active ||
+      m.state.state === 'downloading' ||
+      m.state.state === 'queued' ||
+      (m.addons ?? []).some(
+        (a) => a.active || a.state.state === 'downloading' || a.state.state === 'queued',
+      ),
   );
   useEffect(() => {
     if (!anyActive) return;
@@ -417,6 +445,35 @@ export default function ModelsPage() {
     }
   }
 
+  async function handleAddonDownload(m: ModelStatus, addon: ModelAddonStatus) {
+    const key = `addon:${m.engine_id}/${m.model_id}/${addon.id}`;
+    setBusy(key);
+    try {
+      await downloadModelAddon(m.engine_id, m.model_id, addon.id);
+      setMessage(key, true, 'دانلود بستهٔ زبان شروع شد.');
+      await refresh();
+    } catch (e) {
+      setMessage(key, false, e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleAddonRemove(m: ModelStatus, addon: ModelAddonStatus) {
+    const key = `addon:${m.engine_id}/${m.model_id}/${addon.id}`;
+    if (!window.confirm(`بستهٔ زبان «${addon.name}» (${addon.id}) حذف شود؟`)) return;
+    setBusy(key);
+    try {
+      await deleteModelAddon(m.engine_id, m.model_id, addon.id);
+      setMessage(key, true, 'بستهٔ زبان حذف شد.');
+      await refresh();
+    } catch (e) {
+      setMessage(key, false, e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function handleImportPath(m: ModelStatus, f: ModelFileStatus) {
     const key = `${m.engine_id}/${m.model_id}/${f.name}`;
     const source = (pathInputs[key] ?? '').trim();
@@ -523,6 +580,15 @@ export default function ModelsPage() {
     const downloadedBytes = Math.min(m.total_bytes, m.state.downloaded_bytes ?? 0);
     const downloadPercent =
       m.total_bytes > 0 ? Math.min(100, (downloadedBytes / m.total_bytes) * 100) : 0;
+    const addons = m.addons ?? [];
+    const installedAddons = addons.filter((a) => a.complete).length;
+    const search = (addonSearch[modelKey] ?? '').trim().toLowerCase();
+    const visibleAddons = search
+      ? addons.filter(
+          (a) =>
+            a.id.toLowerCase().includes(search) || a.name.toLowerCase().includes(search),
+        )
+      : addons;
     return (
       <section key={modelKey} className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-center gap-3">
@@ -732,6 +798,115 @@ export default function ModelsPage() {
           </div>
         </details>
 
+        {addons.length > 0 && (
+          <details className="mt-3 rounded border border-slate-200 bg-slate-50 p-3">
+            <summary className="cursor-pointer text-sm font-semibold">
+              بسته‌های زبانی ({installedAddons} از {addons.length} نصب‌شده)
+            </summary>
+            <div className="mt-3 space-y-2">
+              <input
+                type="search"
+                value={addonSearch[modelKey] ?? ''}
+                onChange={(e) =>
+                  setAddonSearch((prev) => ({ ...prev, [modelKey]: e.target.value }))
+                }
+                placeholder="جست‌وجوی زبان با کد یا نام…"
+                className="w-full rounded border border-slate-300 px-2 py-1 text-sm"
+              />
+              {visibleAddons.length === 0 ? (
+                <p className="text-xs text-slate-500">زبانی با این جست‌وجو پیدا نشد.</p>
+              ) : (
+                <ul className="max-h-96 space-y-1 overflow-auto">
+                  {visibleAddons.map((a) => {
+                    const akey = `addon:${modelKey}/${a.id}`;
+                    const badge = addonBadge(a);
+                    const aActive =
+                      a.active || a.state.state === 'downloading' || a.state.state === 'queued';
+                    const doneBytes = Math.min(a.total_bytes, a.state.downloaded_bytes ?? 0);
+                    const pct =
+                      a.total_bytes > 0 ? Math.min(100, (doneBytes / a.total_bytes) * 100) : 0;
+                    const hasFiles = a.files.some((f) => f.present || f.partial_bytes > 0);
+                    const msg = messages[akey];
+                    return (
+                      <li key={a.id} className="rounded border border-slate-200 bg-white p-2">
+                        <div className="flex flex-wrap items-center gap-2 text-sm">
+                          <span className="font-medium">{a.name}</span>
+                          <span className="font-mono text-xs text-slate-500" dir="ltr">
+                            {a.id}
+                          </span>
+                          <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${badge.cls}`}>
+                            {badge.label}
+                          </span>
+                          <span className="text-xs text-slate-500">
+                            {formatBytes(a.total_bytes)}
+                          </span>
+                          <span className="ms-auto flex flex-wrap items-center gap-1">
+                            {!a.complete && (
+                              <button
+                                type="button"
+                                disabled={busy === akey || aActive}
+                                onClick={() => void handleAddonDownload(m, a)}
+                                className="rounded bg-slate-800 px-2 py-0.5 text-xs text-white hover:bg-slate-700 disabled:opacity-50"
+                              >
+                                {aActive
+                                  ? 'در حال دانلود…'
+                                  : a.installed || hasFiles || a.state.state === 'error'
+                                    ? 'ادامه / تلاش مجدد'
+                                    : 'دریافت'}
+                              </button>
+                            )}
+                            {(a.installed || hasFiles) && (
+                              <button
+                                type="button"
+                                disabled={busy === akey || aActive}
+                                onClick={() => void handleAddonRemove(m, a)}
+                                className="rounded border border-red-300 px-2 py-0.5 text-xs text-red-700 hover:border-red-600 disabled:opacity-50"
+                              >
+                                حذف
+                              </button>
+                            )}
+                          </span>
+                        </div>
+                        {aActive && (
+                          <div className="mt-2">
+                            <div className="h-1.5 w-full overflow-hidden rounded bg-slate-200">
+                              <div
+                                className="h-full bg-sky-500 transition-all"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <div className="mt-1 text-[11px] text-slate-500">
+                              {formatBytes(doneBytes)} از {formatBytes(a.total_bytes)} (
+                              {pct.toFixed(1)}%)
+                            </div>
+                          </div>
+                        )}
+                        {a.problem && (
+                          <div className="mt-1 text-xs text-red-700">{a.problem}</div>
+                        )}
+                        {a.state.state === 'error' && a.state.error && (
+                          <div className="mt-1 text-xs text-red-700">
+                            آخرین خطا: {a.state.error}
+                          </div>
+                        )}
+                        {msg && (
+                          <div
+                            className={`mt-1 text-xs ${
+                              msg.ok ? 'text-emerald-700' : 'text-red-700'
+                            }`}
+                          >
+                            {msg.text}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </details>
+        )}
+
         {!m.custom && (
           <details className="mt-3 rounded border border-slate-200 bg-slate-50 p-3">
             <summary className="cursor-pointer text-xs text-slate-600">
@@ -796,8 +971,8 @@ export default function ModelsPage() {
     list.push(m);
     byKind.set(k, list);
   }
-  // the five model categories always appear in a fixed order (stt, tts, denoise, ocr,
-  // summarize); any unexpected extra kind is appended at the end
+  // the model categories always appear in a fixed order (stt, tts, denoise, ocr, summarize,
+  // translate); any unexpected extra kind is appended at the end
   const extraKinds = [...byKind.keys()]
     .filter((k) => !SECTION_ORDER.includes(k as EngineDescriptor['kind']))
     .sort();
@@ -810,7 +985,7 @@ export default function ModelsPage() {
   return (
     <Layout
       title="مدل‌ها"
-      subtitle="افزودن مدل با فایل مدل محلی (مثل GGUF)، لینک هاگینگ‌فیس یا فایل ZIP، و وضعیت مدل‌های هسته‌ها در پنج دسته «صدا به متن»، «متن به صدا»، «نویز کنسلینگ»، «تصویر به متن» و «خلاصه‌سازی». دانلود فقط با کلیک شما شروع می‌شود."
+      subtitle="افزودن مدل با فایل مدل محلی (مثل GGUF)، لینک هاگینگ‌فیس یا فایل ZIP، و وضعیت مدل‌های هسته‌ها در دسته‌های «صدا به متن»، «متن به صدا»، «نویز کنسلینگ»، «تصویر به متن»، «خلاصه‌سازی» و «ترجمه». دانلود فقط با کلیک شما شروع می‌شود."
       currentPath="/models"
     >
       {error && (
@@ -1008,6 +1183,14 @@ export default function ModelsPage() {
               </span>
               .
             </p>
+            {selectedZipKind === 'translate' && (
+              <p className="mb-2 rounded border border-sky-200 bg-sky-50 p-2 text-xs text-sky-900">
+                برای مدل سفارشی ترجمه، فایل‌های <span dir="ltr" className="font-mono">core.ttpack</span>{' '}
+                و برای هر زبان <span dir="ltr" className="font-mono">&lt;lang&gt;.ttpack</span>،{' '}
+                <span dir="ltr" className="font-mono">&lt;lang&gt;_in.ttpack</span> و{' '}
+                <span dir="ltr" className="font-mono">&lt;lang&gt;_out.ttpack</span> را در zip قرار دهید.
+              </p>
+            )}
             <div className="flex flex-wrap items-end gap-3">
               <label className="flex flex-col gap-1 text-xs">
                 <span className="text-slate-600">فایل zip</span>

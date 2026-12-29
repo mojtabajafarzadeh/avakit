@@ -86,7 +86,7 @@ function ParamField({
         >
           {options.map((o) => (
             <option key={o} value={o}>
-              {o}
+              {s.option_labels?.[o] ?? o}
             </option>
           ))}
         </select>

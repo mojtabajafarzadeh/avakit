@@ -1,6 +1,6 @@
 # avakit
 
-Local offline web app on Linux/WSL for Persian/English speech and text processing with five sections that change results:
+Local offline web app on Linux/WSL for Persian/English speech and text processing with six sections that change results:
 
 | Section | Input | Output | Engines |
 |---|---|---|---|
@@ -9,6 +9,7 @@ Local offline web app on Linux/WSL for Persian/English speech and text processin
 | Denoise | audio, live microphone/system audio | cleaned audio | `dpdfnet` (DPDFNet via sherpa-onnx) |
 | OCR | image, PDF | text + line boxes | `bina` (Bina 0.4 Microscopy Rust, CC BY-NC 4.0) |
 | Summarize | text | summary | `llm-api` (OpenAI-compatible API/local server), `llama` (built-in llama.cpp, GGUF `qwen2.5-1.5b-instruct-q4-k-m`) |
+| Translate | text | translated text | `tinytranslate` (`fa-de-en` default package + downloadable language packs) |
 
 This repository holds the **React UI** (`apps/web/`) and a thin **app shell** (`apps/server/avakit_app/`) that
 adds the web-UI serving and the license notices route on top of the core host API.
@@ -18,7 +19,7 @@ The core — Engine Protocol v1, the Rust sidecar engines, the Rust crates (`eng
 lives in its own repository: **[mojtabajafarzadeh/avakit-core](https://github.com/mojtabajafarzadeh/avakit-core)**.
 This repo consumes it as a separate checkout, either beside this repo (`../avakit-core`) or inside it (`core/`);
 `run.sh`, `install-engines.sh` and CI look in both places. The app is tested/pinned against avakit-core commit
-`47f606a` (see `.github/workflows/ci.yml`). Any other interface (a Windows
+`ed16162` (see `.github/workflows/ci.yml`). Any other interface (a Windows
 app, a CLI, …) can use the same core/API; see `avakit-core/README.md` and `avakit-core/docs/integration.md`.
 
 Full project docs: `PLAN.md`, `AGENTS.md`, `docs/`.
@@ -65,7 +66,7 @@ The host only runs engines that live in `~/.local/share/avakit/engines/<id>/` (`
 the built executable). After exporting the archive variables above, build and copy them with:
 
 ```bash
-./install-engines.sh              # tinyasr pokka dpdfnet bina llm-api llama
+./install-engines.sh              # tinyasr pokka dpdfnet bina llm-api llama tinytranslate
 # or: bash install-engines.sh     # if the executable bit was lost (e.g. after copying files)
 # or a subset: ./install-engines.sh tinyasr
 ```
@@ -153,14 +154,20 @@ When that model is selected, its stored `base_url`/`model_name`/`api_key` overri
 fields are hidden from the section page's parameter form because they belong to the model.
 
 Models on the `/models` page are grouped by section (speech-to-text, text-to-speech, denoise, OCR,
-summarization). Usage-type groups, filters, badges and non-commercial warnings were removed from the UI to
+summarization, translation). The `tinytranslate` card has a collapsible, searchable language-pack list:
+the default `fa-de-en` package is one click, and each of the other 79 languages is an add-on with its own
+download/remove button and progress/status. Usage-type groups, filters, badges and non-commercial warnings were removed from the UI to
 keep it uncluttered; the license notices remain on the «لایسنس‌ها» (`/notices`) page and each model card still
 shows its license field.
 
 The `/summarize` page works with either summarization engine: `llm-api` calls an OpenAI-compatible endpoint
 configured in its settings or in a model defined on `/models` (the «از API» tab; local server such as
 Ollama/llama.cpp server or a cloud API; that is the only network traffic besides model downloads and happens only
-when a job runs), and `llama` runs a downloaded GGUF model locally with llama.cpp. On every section page the
+when a job runs), and `llama` runs a downloaded GGUF model locally with llama.cpp. The `/translate` page translates
+text locally with `tinytranslate`: choose source/target languages (shown with readable names and a swap button),
+edit any engine parameter, or pick a text artifact from the Library; output appears live, is editable, and can be
+copied/downloaded as TXT/JSON or sent to another section. If a selected language pack is not installed yet, the page
+links to `/models` to download it. On every section page the
 parameter form has a «ذخیره به‌عنوان پیش‌فرض» button: saved per-engine defaults (initial/system prompt, API key,
 model name, generation settings, ...) are stored in the host database and apply to form runs and pipeline steps
 without explicit params. Values marked `secret` (API key) are masked as `***` in job responses and artifact

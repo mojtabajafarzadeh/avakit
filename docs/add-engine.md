@@ -1,6 +1,6 @@
 # افزودن هسته جدید
 
-هدف: افزودن یک هسته (STT/TTS/Denoise/OCR/Summarize یا هر نوع دیگر) **فقط با یک پوشه و `engine.json`** بدون تغییر در کد host یا UI.
+هدف: افزودن یک هسته (STT/TTS/Denoise/OCR/Summarize/Translate یا هر نوع دیگر) **فقط با یک پوشه و `engine.json`** بدون تغییر در کد host یا UI.
 
 ## ۰. چه چیزی لازم است
 - یک پروسه اجرایی که Engine Protocol v1 را پیاده می‌کند (`docs/protocol.md`).
@@ -46,10 +46,11 @@ my-engine/
 ```
 
 نکات:
-- `kind` نوع صفحه/دسته UI را مشخص می‌کند: `stt` | `tts` | `denoise` | `ocr` | `summarize`.
+- `kind` نوع صفحه/دسته UI را مشخص می‌کند: `stt` | `tts` | `denoise` | `ocr` | `summarize` | `translate`.
 - `accepts[].type` یکی از نوع‌های Artifact است: `audio` | `text` | `image` | `pdf`. Router فهرست «ارسال به…» را از همین می‌سازد. هسته OCR فقط `image` را اعلام می‌کند؛ اگر کاربر PDF بدهد، host پایتون به صورت عمومی (بر اساس `accepts`) PDF را با `pypdfium2` در ۲۰۰ DPI به تصویر رندر می‌کند (بخش ۶.۳ `docs/architecture.md`).
 - `accepts[]` با `"optional": true` (فقط برای `audio`): ورودی مرجع اختیاری در کنار ورودی اصلی (مثل voice cloning در pokka: `{"type":"audio","rate":24000,"channels":1,"optional":true}`). این ورودی هسته را مقصد «ارسال به…» نمی‌کند، در `/ws/mic` قابل استفاده نیست و به ۵ ثانیه محدود می‌شود. host فایل را با نرخ اعلام‌شده decode می‌کند و به ترتیب ورودی‌ها به هسته می‌فرستد.
-- `params` را UI به‌صورت خودکار به فرم تبدیل می‌کند: `type` یکی از `integer` | `number` | `string` | `boolean` | `enum`؛ برای `enum` فیلد `options`؛ برای عددی `min`/`max`. فیلدهای اختیاری `label` (برچسب نمایشی)، `description` (راهنمای زیر فیلد)، `advanced: true` (نمایش در بخش بازشونده «تنظیمات بیشتر»)، `multiline: true` (textarea تمام‌عرض برای رشته)، `secret: true` (ورودی رمز؛ ماسک `***` در پاسخ job/WebSocket و `meta.params`) و `choices_from` (`{"from":"model_files","prefix":"voices/presets/","suffix":".safetensors"}`: پیشنهاد مقدار از نام فایل‌های مدل انتخاب‌شده، مثل فهرست صداهای pokka) هم پشتیبانی می‌شوند.
+- `params` را UI به‌صورت خودکار به فرم تبدیل می‌کند: `type` یکی از `integer` | `number` | `string` | `boolean` | `enum`؛ برای `enum` فیلد `options` و اختیاری `option_labels` (برچسب خوانا برای گزینه‌ها مثل نام زبان‌ها)؛ برای عددی `min`/`max`. فیلدهای اختیاری `label` (برچسب نمایشی)، `description` (راهنمای زیر فیلد)، `advanced: true` (نمایش در بخش بازشونده «تنظیمات بیشتر»)، `multiline: true` (textarea تمام‌عرض برای رشته)، `secret: true` (ورودی رمز؛ ماسک `***` در پاسخ job/WebSocket و `meta.params`) و `choices_from` (`{"from":"model_files","prefix":"voices/presets/","suffix":".safetensors"}`: پیشنهاد مقدار از نام فایل‌های مدل انتخاب‌شده، مثل فهرست صداهای pokka) هم پشتیبانی می‌شوند.
+- مدل manifest می‌تواند `addons` (گروه‌های دانلود اختیاری با `id`، `name` و `files`) داشته باشد؛ فایل‌های addon در همان پوشهٔ مدل پایه ذخیره می‌شوند و در `ModelStatus.addons` با endpointهای `/api/models/{engine}/{model}/addons/{id}/download` و `DELETE` همان مسیر مدیریت می‌شوند (نمونه: بسته‌های زبان `tinytranslate`). مدل سفارشی TinyTranslate باید `core.ttpack` و برای هر زبان `<lang>.ttpack`، `<lang>_in.ttpack` و `<lang>_out.ttpack` را داشته باشد.
 - کاربر می‌تواند مقادیر پیش‌فرض هر هسته را ذخیره کند: `GET/PUT /api/engines/{id}/defaults` (بدنه `{"values": {...}}`، کلید ناشناخته/مقدار نامعتبر → 400). این مقادیر در جدول `engine_defaults` (migration 5) می‌مانند، روی defaultهای manifest سوار می‌شوند و params صریح job آن‌ها را override می‌کند؛ مراحل pipeline که params ندارند و اجرای صفحه‌های بخش از همین مقادیر استفاده می‌کنند.
 - مدل‌ها نباید داخل git بروند؛ فقط `url`، `sha256` (و برای فایل‌های کوچک بدون sha256، `git_sha1`) و `size` در manifest ثبت می‌شوند. URL باید به commit/tag پایدار اشاره کند نه `main`.
 - دو راه ساده برای نصب مدل روی صفحه `/models` بدون دست‌زدن به manifest:

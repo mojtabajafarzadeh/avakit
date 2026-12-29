@@ -419,6 +419,18 @@ build exit=0
 
 ---
 
+## افزودن ترجمهٔ TinyTranslate با بسته‌های زبانی و پایپ‌لاین
+تاریخ: 2026-12-29.
+
+- **هسته (avakit-core):** crate `engines/tinytranslate` با وابستگی git pin به `dkaraush/tinytranslate` (`7a5531ca...`) و `kind: "translate"`؛ کش `SharedCore` و ساخت `Translator` برای جفت زبان با `load_with_core`، خطای `model_not_found` با پیام فارسی برای بستهٔ زبان نبود، پارامترهای کامل TinyTranslate (`source_lang`/`target_lang` با ۸۲ زبان و `option_labels`، `formality`، `speaker_gender`، `addressee_gender`، `variant`، `beam`، `length_penalty`، `max_tokens_per_chunk`، `html`، `threads`)، streaming با `partial` و بررسی cancel در هر گام.
+- **مدل و addonها:** مدل پیش‌فرض `fa-de-en` با ۱۰ فایل و ۷۹ زبان دیگر به‌عنوان addon؛ فایل‌های منبع gzip با `git_sha1`/`size`/`uncompressed_size` pin شده به commit؛ پشتیبانی `ModelAddon`/`ModelSpec.addons` در Rust/Python، migration 7 (`model_addon_state`)، وضعیت `ModelStatus.addons`، دانلود/تأیید/resume/حذف addonها در `ModelManager` و endpointهای `/api/models/{engine}/{model}/addons/{id}/download` و `DELETE`.
+- **نوع `translate` و پایپ‌لاین:** افزودن به `VALID_KINDS` پایتون، schema پایپ‌لاین، manifest Rust و ساخت Artifact متنی؛ پایپ‌لاین‌ها با هستهٔ `translate` کار می‌کنند.
+- **UI:** صفحهٔ جدید `/translate` (`TranslatePage.tsx`) با انتخاب زبان‌ها/جابه‌جایی، فرم کامل پارامترها، ورودی متن یا کتابخانه، partial، خروجی قابل ویرایش و کپی/TXT/JSON/ارسال به…، هشدار addon نصب‌نشده با لینک `/models`؛ فهرست جمع‌شونده/قابل‌جست‌وجوی بسته‌های زبانی با وضعیت/پیشرفت/دریافت/حذف در صفحهٔ مدل‌ها؛ `ParamForm` با `option_labels`؛ افزودن «ترجمه» به ناوبری، صفحهٔ اصلی، دسته‌های مدل‌ها، ویرایشگر پایپ‌لاین و ورودی متنی پایپ‌لاین.
+- **مستندات/بسته‌بندی:** READMEها، `docs/architecture.md`، `docs/add-engine.md`، `docs/deps.lock.md`، `LICENSE_NOTICES.md`، `install-engines.sh`، `ENGINE_IDS` و smoke test بستهٔ انتشار برای هستهٔ جدید به‌روزرسانی شدند.
+- **اجرانشده:** بدون شل؛ `cargo fmt/clippy/test`، `pytest` و `npm run lint && npm run build` از طریق CI بررسی می‌شوند؛ `Cargo.lock` و manifest با workflow موقت تولید شد و pin اپ روی `ed16162` است.
+
+---
+
 ## افزودن مدل محلی GGUF برای خلاصه‌ساز (نصب فایل مدل تک‌فایلی)
 تاریخ: 2026-12-27.
 

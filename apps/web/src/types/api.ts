@@ -4,6 +4,14 @@ export interface EngineModelFile {
   url: string | null;
   sha256: string | null;
   size: number | null;
+  git_sha1?: string | null;
+  uncompressed_size?: number | null;
+}
+
+export interface EngineModelAddon {
+  id: string;
+  name: string;
+  files: EngineModelFile[];
 }
 
 export interface EngineModel {
@@ -12,6 +20,9 @@ export interface EngineModel {
   license: string | null;
   commercial_use: boolean | null;
   files: EngineModelFile[];
+  addons?: EngineModelAddon[];
+  name?: string | null;
+  description?: string | null;
   custom?: boolean;
   source?: string;
 }
@@ -22,6 +33,8 @@ export interface ParamSchema {
   min?: number;
   max?: number;
   options?: unknown[];
+  /** Human labels for enum option values. */
+  option_labels?: Record<string, string> | null;
   label?: string | null;
   description?: string;
   advanced?: boolean;
@@ -51,7 +64,7 @@ export interface ApiModelSchema {
 export interface EngineDescriptor {
   id: string;
   version: string;
-  kind: 'stt' | 'tts' | 'denoise' | 'ocr' | 'summarize';
+  kind: 'stt' | 'tts' | 'denoise' | 'ocr' | 'summarize' | 'translate';
   exec: string;
   accepts: { type: string; rate?: number; channels?: number; optional?: boolean }[];
   produces: string[];
@@ -169,6 +182,18 @@ export interface ModelState {
   updated_at: number | null;
 }
 
+export interface ModelAddonStatus {
+  id: string;
+  name: string;
+  installed: boolean;
+  complete: boolean;
+  total_bytes: number;
+  problem: string | null;
+  state: ModelState;
+  active: boolean;
+  files: ModelFileStatus[];
+}
+
 export interface ModelStatus {
   engine_id: string;
   model_id: string;
@@ -182,6 +207,7 @@ export interface ModelStatus {
   total_bytes: number;
   problem: string | null;
   files: ModelFileStatus[];
+  addons?: ModelAddonStatus[];
   source: string;
   source_url: string | null;
   custom: boolean;

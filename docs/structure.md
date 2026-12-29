@@ -29,7 +29,7 @@ avakit/
 │   │       ├── api/                   # wrapper تایپ‌شده روی REST و WebSocket
 │   │       ├── audio/                 # mic.ts (getUserMedia + PCM) و wavPlayer.ts
 │   │       ├── components/            # کامپوننت‌های عمومی (EngineSelect، ParamForm، SendToMenu، …)
-│   │       ├── pages/                 # Stt/Denoise/Tts/Ocr/Summarize/Pipelines/Library/Models/Settings/Notices
+│   │       ├── pages/                 # Stt/Denoise/Tts/Ocr/Summarize/Translate/Pipelines/Library/Models/Settings/Notices
 │   │       ├── hooks/                 # useEngines، useEngineParams (defaultهای ذخیره‌شده)، useEngineSelection (ذخیره انتخاب هسته/مدل)، useJobStream، useMicSession، …
 │   │       ├── lib/                   # format، params، download
 │   │       ├── types/                 # DTOهای هم‌نام با API
@@ -75,7 +75,7 @@ avakit/
 - `crates/engine-sdk`: حلقهٔ اصلی sidecarها (reader/writer/inference، cancel، خطا، CPU check).
 - `crates/fa-text`: نرمال‌ساز فارسی برای TTS (اعداد، تاریخ جلالی، واحدها، نیم‌فاصله).
 - `crates/summarize-common`: تکه‌کردن متن و map-reduce مشترک هسته‌های خلاصه‌سازی (`llm-api` و `llama`).
-- `engines/{echo,tinyasr,pokka,dpdfnet,bina,llm-api,llama}`: هر هسته یک پروسهٔ جدا با `engine.json`.
+- `engines/{echo,tinyasr,pokka,dpdfnet,bina,llm-api,llama,tinytranslate}`: هر هسته یک پروسهٔ جدا با `engine.json`.
 - `python/avakit`: پکیج host/API شامل `domain`، `application`، `infrastructure` (Registry، Supervisor،
   ModelManager، ArtifactStore، Database، AudioIO، …) و `presentation` (راوترها، WebSocketها، امنیت، خطاها).
 - `tools/engine-conformance` و `tools/prepare-dpdfnet`: ابزار تست پروتکل و آماده‌سازی مدل DPDFNet.

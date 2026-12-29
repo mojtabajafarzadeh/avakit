@@ -245,3 +245,25 @@ export function deleteInstalledModel(
     { method: 'DELETE' },
   );
 }
+
+export function downloadModelAddon(
+  engineId: string,
+  modelId: string,
+  addonId: string,
+): Promise<ModelStatus> {
+  return apiFetch<ModelStatus>(
+    `/api/models/${encodeURIComponent(engineId)}/${encodeURIComponent(modelId)}/addons/${encodeURIComponent(addonId)}/download`,
+    { method: 'POST', body: JSON.stringify({}) },
+  );
+}
+
+export function deleteModelAddon(
+  engineId: string,
+  modelId: string,
+  addonId: string,
+): Promise<ModelStatus> {
+  return apiFetch<ModelStatus>(
+    `/api/models/${encodeURIComponent(engineId)}/${encodeURIComponent(modelId)}/addons/${encodeURIComponent(addonId)}`,
+    { method: 'DELETE' },
+  );
+}
