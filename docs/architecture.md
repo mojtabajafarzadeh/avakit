@@ -58,7 +58,7 @@ engine-llm-api / engine-llama (summarize)   engine-tinytranslate (translate)
 |---|---|---|
 | **presentation** (FastAPI routers + WebSocket handlers) | تبدیل route/request به فراخوانی application، DTOهای JSON (Pydantic) برای UI | فقط به application وابسته؛ هیچ منطق هسته‌ای ندارد |
 | **application** | use caseها: `RunJob`, `CancelJob`, `SendArtifactTo`, `RunPipeline`, `InstallEngine`, `InstallModel`, `ImportAudio`؛ **تعریف portها** (Python `typing.Protocol`/ABC) در `application/ports.py` | فقط به domain و portهای خودش وابسته؛ هیچ API مخصوص tinyasr/pokka/... ندارد |
-| **domain** | `Artifact`, `ArtifactKind`, `EngineDescriptor`, `EngineManifest`, `Job`, `JobStatus`, `Pipeline`, `PipelineStep`, typeهای پروتکل، خطاهای دامنه | خالص، بدون IO، بدون FastAPI، بدون SQLite/HTTP |
+| **domain** | `Artifact`, `ArtifactKind`, `EngineDescriptor`, `EngineManifest`, `Job`, `JobStatus`, `PipelineGraph` (`domain/pipeline.py`: اعتبارسنجی گراف، تشخیص چرخه و ترتیب توپولوژیک)، typeهای پروتکل، خطاهای دامنه | خالص، بدون IO، بدون FastAPI، بدون SQLite/HTTP |
 | **infrastructure** | `ProcessSupervisor` (spawn/kill/restart با `asyncio`/`subprocess` و process group)، `ProtocolClient` (framing روی stdio)، `EngineRegistry` (scan/parse manifest)، `ArtifactStore` (SQLite + فایل)، `ModelManager` (دانلود/import/hash)، `AudioIO` (ffmpeg decode/resample + pypdfium2)، `JobQueue`، `Router`، `PipelineRunner`، `PipelineStore`، `SettingsStore`، `ProductStore` | **پیاده‌سازی portهایی است که در application (و برای typeهای خالص در domain) تعریف شده‌اند**؛ به application و domain وابسته است، نه برعکس |
 
 قواعد لایه‌بندی:

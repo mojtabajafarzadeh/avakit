@@ -19,7 +19,7 @@ The core — Engine Protocol v1, the Rust sidecar engines, the Rust crates (`eng
 lives in its own repository: **[mojtabajafarzadeh/avakit-core](https://github.com/mojtabajafarzadeh/avakit-core)**.
 This repo consumes it as a separate checkout, either beside this repo (`../avakit-core`) or inside it (`core/`);
 `run.sh`, `install-engines.sh` and CI look in both places. The app is tested/pinned against avakit-core commit
-`8d662c2` (see `.github/workflows/ci.yml`). Any other interface (a Windows
+`feaf19b` (see `.github/workflows/ci.yml`). Any other interface (a Windows
 app, a CLI, …) can use the same core/API; see `avakit-core/README.md` and `avakit-core/docs/integration.md`.
 
 Full project docs: `PLAN.md`, `AGENTS.md`, `docs/`.
