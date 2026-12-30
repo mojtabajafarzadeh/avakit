@@ -41,6 +41,7 @@
   --app-fg: #0f172a;
   --wave-bg: #f8fafc;
   --wave-line: #e2e8f0;
+  --flow-dot: #cbd5e1;
 }
 
 .dark {
@@ -49,6 +50,7 @@
   --app-fg: #e2e8f0;
   --wave-bg: #0f172a;
   --wave-line: #334155;
+  --flow-dot: #334155;
 
   /* slate scale */
   --color-slate-50: #172033;
@@ -174,4 +176,42 @@ html.theme-transition *::after {
 }
 .dark ::selection {
   background-color: #334155;
+}
+
+/* ---- Workflow canvas (@xyflow/react) theme ---- */
+.react-flow {
+  --xy-background-color-default: transparent;
+  --xy-edge-stroke-default: #94a3b8;
+  --xy-edge-stroke-selected-default: #0284c7;
+  --xy-connectionline-stroke-default: #0ea5e9;
+  --xy-handle-background-color-default: #64748b;
+  --xy-handle-border-color-default: var(--app-bg);
+  --xy-minimap-background-color-default: var(--app-bg);
+  --xy-controls-button-background-color-default: #ffffff;
+  --xy-controls-button-background-color-hover-default: #f1f5f9;
+  --xy-controls-button-color-default: #0f172a;
+  --xy-controls-button-border-color-default: #e2e8f0;
+}
+.react-flow__attribution {
+  display: none;
+}
+.react-flow__controls {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.react-flow__minimap {
+  background-color: var(--app-bg);
+}
+.dark .react-flow {
+  --xy-controls-button-background-color-default: #0f172a;
+  --xy-controls-button-background-color-hover-default: #1e293b;
+  --xy-controls-button-color-default: #e2e8f0;
+  --xy-controls-button-border-color-default: #1e293b;
+}
+.dark .react-flow__controls {
+  border-color: #1e293b;
+}
+.dark .react-flow__minimap-mask {
+  fill: rgba(148, 163, 184, 0.15);
 }

@@ -319,17 +319,42 @@ export interface PipelineStep {
   params: Record<string, unknown>;
 }
 
+export interface PipelinePosition {
+  x: number;
+  y: number;
+}
+
+export interface PipelineNode {
+  id: string;
+  kind: EngineDescriptor['kind'];
+  engine_id: string | null;
+  model_id: string | null;
+  params: Record<string, unknown>;
+  position: PipelinePosition;
+}
+
+export interface PipelineEdge {
+  id: string;
+  source: string;
+  target: string;
+  source_port: string;
+  target_port: string;
+}
+
 export interface Pipeline {
   id: string;
   name: string;
   preset: boolean;
   steps: PipelineStep[];
+  nodes: PipelineNode[];
+  edges: PipelineEdge[];
   created_at: number;
   updated_at: number;
 }
 
 export interface PipelineRunStep {
   index: number;
+  node_id: string;
   kind: EngineDescriptor['kind'];
   engine_id: string | null;
   model_id: string | null;
@@ -354,6 +379,7 @@ export interface PipelineRun {
   cancel: boolean;
   current_job_id: string | null;
   error_step: number | null;
+  error_node_id: string | null;
   error_code: string | null;
   error_message: string | null;
 }

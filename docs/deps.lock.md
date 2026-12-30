@@ -141,6 +141,7 @@ URL پایه: `https://huggingface.co/Reza2kn/Bina-0.4-Microscopy-Rust/resolve/1
 | بسته | نسخه | لایسنس |
 |---|---|---|
 | `react` / `react-dom` | ^19.3.1 | MIT |
+| `@xyflow/react` | ^12.12.1 | MIT (بوم ورک‌فلوی گرافی `/pipelines`) |
 | `tailwindcss` / `@tailwindcss/vite` | ^4.3.3 | MIT |
 | `vite` | ^8.3.8 | MIT |
 | `@vitejs/plugin-react` | ^6.3.0 | MIT |
