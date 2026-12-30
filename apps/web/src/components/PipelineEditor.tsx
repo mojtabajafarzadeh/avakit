@@ -1,7 +1,7 @@
 // Graph workflow editor: React Flow canvas + node palette + per-node inspector. Nodes are
 // draggable engine/automatic steps with manifest ports; edges are validated for type, target port
 // uniqueness and acyclicity. Positions and only param differences from defaults are saved.
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { getEngineDefaults } from '../api/engines';
 import { createPipeline, updatePipeline } from '../api/pipelines';
 import { useModels } from '../hooks/useModels';
@@ -56,26 +56,10 @@ export default function PipelineEditor({
   const { models } = useModels();
 
   // Engines arrive asynchronously; remap legacy wildcard edges once manifests are available.
-  useEffect(() => {
-    setGraph((g) => {
-      const normalizedEdges = normalizeGraphForUi(g.nodes, g.edges, engines).edges;
-      const changed =
-        normalizedEdges.length !== g.edges.length ||
-        normalizedEdges.some((e, i) => {
-          const prev = g.edges[i];
-          return (
-            !prev ||
-            prev.id !== e.id ||
-            prev.source !== e.source ||
-            prev.target !== e.target ||
-            prev.source_port !== e.source_port ||
-            prev.target_port !== e.target_port
-          );
-        });
-      if (!changed) return g;
-      return { ...g, edges: normalizedEdges };
-    });
-  }, [engines]);
+  const normalizedEdges = useMemo(
+    () => normalizeGraphForUi(graph.nodes, graph.edges, engines).edges,
+    [graph.nodes, graph.edges, engines],
+  );
 
   const engineIdsKey = Array.from(
     new Set(
@@ -109,7 +93,7 @@ export default function PipelineEditor({
 
   const selectedNode = graph.nodes.find((n) => n.id === selectedNodeId) ?? null;
   const selectedEdgeId =
-    selectedEdgeIdState && graph.edges.some((e) => e.id === selectedEdgeIdState)
+    selectedEdgeIdState && normalizedEdges.some((e) => e.id === selectedEdgeIdState)
       ? selectedEdgeIdState
       : null;
 
@@ -141,7 +125,8 @@ export default function PipelineEditor({
   function handleUpdateNode(next: PipelineNode) {
     setGraph((g) => {
       const nodes = g.nodes.map((n) => (n.id === next.id ? next : n));
-      const edges = filterValidEdges(nodes, g.edges, engines);
+      const baseEdges = normalizeGraphForUi(g.nodes, g.edges, engines).edges;
+      const edges = filterValidEdges(nodes, baseEdges, engines);
       return { nodes, edges };
     });
     setConnectionError(null);
@@ -158,7 +143,10 @@ export default function PipelineEditor({
   }
 
   function handleDeleteEdge(id: string) {
-    setGraph((g) => ({ ...g, edges: g.edges.filter((e) => e.id !== id) }));
+    setGraph((g) => ({
+      ...g,
+      edges: normalizeGraphForUi(g.nodes, g.edges, engines).edges.filter((e) => e.id !== id),
+    }));
     setSelectedEdgeId((cur) => (cur === id ? null : cur));
     setConnectionError(null);
   }
@@ -192,7 +180,7 @@ export default function PipelineEditor({
       sourcePort,
       targetPort,
       nodes: graph.nodes,
-      edges: graph.edges,
+      edges: normalizedEdges,
       engines,
     });
     if (!check.ok) {
@@ -200,13 +188,16 @@ export default function PipelineEditor({
       return;
     }
     const edge: PipelineEdge = {
-      id: nextEdgeId(graph.edges),
+      id: nextEdgeId(normalizedEdges),
       source: sourceNode.id,
       target: targetNode.id,
       source_port: sourcePort,
       target_port: targetPort,
     };
-    setGraph((g) => ({ ...g, edges: [...g.edges, edge] }));
+    setGraph((g) => {
+      const edges = normalizeGraphForUi(g.nodes, g.edges, engines).edges;
+      return { ...g, edges: [...edges, edge] };
+    });
     setConnectionError(null);
     setError(null);
   }
@@ -229,7 +220,7 @@ export default function PipelineEditor({
       setError('حداکثر ۱۰ نود در هر ورک‌فلو مجاز است.');
       return;
     }
-    if (!topologicalNodeIds(graph.nodes, graph.edges)) {
+    if (!topologicalNodeIds(graph.nodes, normalizedEdges)) {
       setError('گراف باید بی‌چرخه باشد و همهٔ سیم‌ها به نودهای موجود وصل باشند.');
       return;
     }
@@ -244,7 +235,7 @@ export default function PipelineEditor({
         params: cleanNodeParams(n, engines),
         position: { x: n.position.x, y: n.position.y },
       }));
-      const edgesPayload: PipelineEdge[] = graph.edges.map((e) => ({ ...e }));
+      const edgesPayload: PipelineEdge[] = normalizedEdges.map((e) => ({ ...e }));
       const saved = pipeline
         ? await updatePipeline(pipeline.id, trimmed, nodesPayload, edgesPayload)
         : await createPipeline(trimmed, nodesPayload, edgesPayload);
@@ -284,7 +275,7 @@ export default function PipelineEditor({
           <div className="overflow-hidden rounded-lg border border-slate-300 bg-white">
             <WorkflowCanvas
               nodes={graph.nodes}
-              edges={graph.edges}
+              edges={normalizedEdges}
               engines={engines}
               mode="edit"
               selectedEdgeId={selectedEdgeId}

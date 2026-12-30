@@ -326,7 +326,7 @@ export default function PipelinesPage() {
             </div>
 
             <WorkflowRunPanel
-              key={selected.id}
+              key={`${selected.id}:${selected.updated_at}`}
               nodes={selectedGraph.nodes}
               edges={selectedGraph.edges}
               engines={engines}

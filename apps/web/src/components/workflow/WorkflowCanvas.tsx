@@ -80,8 +80,10 @@ function CanvasInner({
 
   // Keep callback identity stable so adding/selecting nodes does not reset the flow state.
   const deleteNodeRef = useRef(onDeleteNode);
-  deleteNodeRef.current = onDeleteNode;
   const stableDelete = useCallback((id: string) => deleteNodeRef.current?.(id), []);
+  useEffect(() => {
+    deleteNodeRef.current = onDeleteNode;
+  }, [onDeleteNode]);
 
   const runStepByNode = useMemo(() => {
     const map = new Map<string, PipelineRun['steps'][number]>();
