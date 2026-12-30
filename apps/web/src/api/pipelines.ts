@@ -1,9 +1,15 @@
 import { apiFetch } from './client';
-import type { EngineDescriptor, Pipeline, PipelineEdge, PipelineNode, PipelineRun } from '../types/api';
+import type {
+  GraphNodeKind,
+  Pipeline,
+  PipelineEdge,
+  PipelineNode,
+  PipelineRun,
+} from '../types/api';
 import type { JobInput } from './jobs';
 
 export interface PipelineStepInput {
-  kind: EngineDescriptor['kind'];
+  kind: GraphNodeKind;
   engine_id?: string | null;
   model_id?: string | null;
   params?: Record<string, unknown>;

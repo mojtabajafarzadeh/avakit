@@ -25,6 +25,7 @@ import type {
 } from '../../types/api';
 import EngineNode, { type WorkflowFlowNode } from './EngineNode';
 import EnginePalette from './EnginePalette';
+import type { GraphNodeKind } from '../../lib/workflow';
 
 const NODE_TYPES = { engine: EngineNode };
 const PRO_OPTIONS = { hideAttribution: true };
@@ -51,7 +52,7 @@ export interface WorkflowCanvasProps {
   onDeleteNode?: (id: string) => void;
   onDeleteEdge?: (id: string) => void;
   onAddNode?: (
-    kind: EngineDescriptor['kind'],
+    kind: GraphNodeKind,
     engineId: string | null,
     position: PipelinePosition,
   ) => void;
@@ -93,21 +94,56 @@ function CanvasInner({
     return map;
   }, [run]);
 
+  const runOutputsByNode = useMemo(() => {
+    const map = new Map<string, PipelineRun['outputs']>();
+    if (run?.outputs) {
+      for (const out of run.outputs) {
+        const list = map.get(out.node_id) ?? [];
+        list.push(out);
+        map.set(out.node_id, list);
+      }
+    }
+    return map;
+  }, [run]);
+
   const desiredNodes = useMemo<WorkflowFlowNode[]>(
     () =>
-      nodes.map((node) => ({
-        id: node.id,
-        type: 'engine',
-        position: node.position,
-        data: {
-          node,
-          engines,
-          mode,
-          runStep: runStepByNode.get(node.id),
-          onDelete: mode === 'edit' ? stableDelete : undefined,
-        },
-      })),
-    [nodes, engines, mode, runStepByNode, stableDelete],
+      nodes.map((node) => {
+        const incoming = edges.filter((e) => e.target === node.id);
+        const outgoingEdges = edges.filter((e) => e.source === node.id);
+        const sources = new Map<string, string>();
+        for (const e of incoming) {
+          sources.set(
+            e.target_port,
+            e.source_port && e.source_port !== 'out'
+              ? `${e.source}:${e.source_port}`
+              : e.source,
+          );
+        }
+        const outgoing = new Map<string, string[]>();
+        for (const e of outgoingEdges) {
+          const list = outgoing.get(e.source_port) ?? [];
+          list.push(e.target);
+          outgoing.set(e.source_port, list);
+        }
+        return {
+          id: node.id,
+          type: 'engine' as const,
+          position: node.position,
+          data: {
+            node,
+            engines,
+            mode,
+            sources,
+            targets: [...new Set(outgoingEdges.map((e) => e.target))],
+            outgoing,
+            outputs: runOutputsByNode.get(node.id) ?? [],
+            runStep: runStepByNode.get(node.id),
+            onDelete: mode === 'edit' ? stableDelete : undefined,
+          },
+        };
+      }),
+    [nodes, edges, engines, mode, runStepByNode, runOutputsByNode, stableDelete],
   );
 
   const hasRun = mode === 'run' && !!run;
@@ -187,7 +223,7 @@ function CanvasInner({
     });
   }
 
-  function handleAdd(kind: EngineDescriptor['kind'], engineId: string | null) {
+  function handleAdd(kind: GraphNodeKind, engineId: string | null) {
     if (!editable || !onAddNode) return;
     const rect = wrapperRef.current?.getBoundingClientRect();
     const center = rect
@@ -310,8 +346,8 @@ function CanvasInner({
             dir="rtl"
             className="max-w-sm rounded-xl border border-dashed border-slate-300 bg-white/80 p-4 text-center text-sm text-slate-500"
           >
-            برای ساخت ورک‌فلو، از پالت «+ افزودن نود» یک هسته یا نود خودکار اضافه کنید؛ سپس
-            پورت خروجی هر نود را به ورودی نود بعدی وصل کنید.
+            برای ساخت ورک‌فلو، از پالت «+ افزودن نود» یک هسته، نود خودکار، نود ورودی یا نود خروجی
+            اضافه کنید؛ سپس سوکت‌های خروجی را به سوکت‌های ورودی وصل کنید.
           </div>
         </div>
       )}

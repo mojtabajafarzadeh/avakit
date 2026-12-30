@@ -8,10 +8,12 @@ import type {
   Pipeline,
   PipelineEdge,
   PipelineNode,
+  PipelinePort,
 } from '../types/api';
 
-export type ArtifactType = 'audio' | 'text' | 'image' | 'pdf';
-export type PortMode = 'text' | 'audio' | 'image_pdf' | 'pdf';
+export type ArtifactType = ArtifactKind;
+export type PortMode = 'text' | 'audio' | 'image' | 'image_pdf' | 'pdf';
+export type GraphNodeKind = EngineDescriptor['kind'] | 'input' | 'output';
 
 export interface WorkflowPort {
   id: string;
@@ -24,8 +26,9 @@ export interface WorkflowPort {
 }
 
 export interface NodePorts {
+  kind: 'engine' | 'input' | 'output';
   inputs: WorkflowPort[];
-  output: WorkflowPort;
+  outputs: WorkflowPort[];
   missingEngine: boolean;
 }
 
@@ -38,6 +41,8 @@ export const KINDS: EngineDescriptor['kind'][] = [
   'translate',
 ];
 
+export const PORT_TYPES: ArtifactType[] = ['text', 'audio', 'image', 'pdf'];
+
 const TYPE_LABELS: Record<string, string> = {
   audio: 'صدا',
   text: 'متن',
@@ -48,6 +53,14 @@ const TYPE_LABELS: Record<string, string> = {
 export function typeLabel(type: string | null | undefined): string {
   if (!type) return 'عمومی';
   return TYPE_LABELS[type] ?? type;
+}
+
+export function isEndpointKind(kind: string): kind is 'input' | 'output' {
+  return kind === 'input' || kind === 'output';
+}
+
+export function isEndpointNode(node: PipelineNode): boolean {
+  return isEndpointKind(node.kind);
 }
 
 export function engineOutputKind(engine: EngineDescriptor): ArtifactType {
@@ -87,11 +100,48 @@ export function portsForEngine(engine: EngineDescriptor): WorkflowPort[] {
   });
 }
 
+function endpointPorts(node: PipelineNode): WorkflowPort[] {
+  return (node.ports ?? []).map((p) => ({
+    id: p.id,
+    type: p.type,
+    label: p.label?.trim() || p.id,
+    optional: false,
+  }));
+}
+
+function engineOutputPort(engine: EngineDescriptor): WorkflowPort {
+  const outType = engineOutputKind(engine);
+  return {
+    id: 'out',
+    type: outType,
+    label: `خروجی (${typeLabel(outType)})`,
+    optional: false,
+  };
+}
+
 export function portsForNode(node: PipelineNode, engines: EngineDescriptor[]): NodePorts {
+  if (node.kind === 'input') {
+    return {
+      kind: 'input',
+      inputs: [],
+      outputs: endpointPorts(node),
+      missingEngine: false,
+    };
+  }
+  if (node.kind === 'output') {
+    const ports = endpointPorts(node);
+    return {
+      kind: 'output',
+      inputs: ports.map((p) => ({ ...p })),
+      outputs: ports.map((p) => ({ ...p })),
+      missingEngine: false,
+    };
+  }
   if (node.engine_id) {
     const engine = engines.find((e) => e.id === node.engine_id);
     if (!engine) {
       return {
+        kind: 'engine',
         inputs: [
           {
             id: 'in',
@@ -100,24 +150,19 @@ export function portsForNode(node: PipelineNode, engines: EngineDescriptor[]): N
             optional: false,
           },
         ],
-        output: { id: 'out', type: null, label: 'خروجی', optional: false },
+        outputs: [{ id: 'out', type: null, label: 'خروجی', optional: false }],
         missingEngine: true,
       };
     }
-    const inputs = portsForEngine(engine);
-    const outType = engineOutputKind(engine);
     return {
-      inputs,
-      output: {
-        id: 'out',
-        type: outType,
-        label: `خروجی (${typeLabel(outType)})`,
-        optional: false,
-      },
+      kind: 'engine',
+      inputs: portsForEngine(engine),
+      outputs: [engineOutputPort(engine)],
       missingEngine: false,
     };
   }
   return {
+    kind: 'engine',
     inputs: [
       {
         id: 'in',
@@ -126,7 +171,7 @@ export function portsForNode(node: PipelineNode, engines: EngineDescriptor[]): N
         optional: false,
       },
     ],
-    output: { id: 'out', type: null, label: 'خروجی', optional: false },
+    outputs: [{ id: 'out', type: null, label: 'خروجی', optional: false }],
     missingEngine: false,
   };
 }
@@ -134,16 +179,18 @@ export function portsForNode(node: PipelineNode, engines: EngineDescriptor[]): N
 export function portCompatible(
   sourceType: ArtifactType | null,
   targetType: ArtifactType | null,
+  options?: { targetIsEngine?: boolean },
 ): boolean {
   if (!sourceType || !targetType) return true;
   if (sourceType === targetType) return true;
-  return sourceType === 'pdf' && targetType === 'image';
+  const targetIsEngine = options?.targetIsEngine ?? true;
+  return targetIsEngine && sourceType === 'pdf' && targetType === 'image';
 }
 
 export function portInputMode(node: PipelineNode, port: WorkflowPort): PortMode {
   if (port.type === 'text') return 'text';
   if (port.type === 'audio') return 'audio';
-  if (port.type === 'image') return 'image_pdf';
+  if (port.type === 'image') return node.kind === 'input' ? 'image' : 'image_pdf';
   if (port.type === 'pdf') return 'pdf';
   if (node.kind === 'tts' || node.kind === 'summarize' || node.kind === 'translate') return 'text';
   if (node.kind === 'ocr') return 'image_pdf';
@@ -155,14 +202,24 @@ export function libraryKindsForPort(node: PipelineNode, port: WorkflowPort): Art
   if (mode === 'text') return ['text'];
   if (mode === 'audio') return ['audio'];
   if (mode === 'pdf') return ['pdf'];
+  if (mode === 'image') return ['image'];
   return ['image', 'pdf'];
 }
 
 export function nodeLabel(node: PipelineNode, engines: EngineDescriptor[]): string {
+  if (node.kind === 'input') return node.label?.trim() || 'ورودی';
+  if (node.kind === 'output') return node.label?.trim() || 'خروجی';
   if (node.engine_id) {
     return engines.find((e) => e.id === node.engine_id)?.id ?? node.engine_id;
   }
   return `خودکار · ${kindLabel(node.kind)}`;
+}
+
+export function nextPortId(ports: PipelinePort[]): string {
+  const used = new Set(ports.map((p) => p.id));
+  let i = 1;
+  while (used.has(`p${i}`)) i += 1;
+  return `p${i}`;
 }
 
 function hasPath(edges: PipelineEdge[], from: string, to: string): boolean {
@@ -209,21 +266,35 @@ export function checkConnection(params: {
   if (sourceId === targetId) return { ok: false, reason: 'اتصال نود به خودش مجاز نیست.' };
   const srcPorts = portsForNode(source, engines);
   const tgtPorts = portsForNode(target, engines);
-  const sourcePortId = params.sourcePort ?? srcPorts.output.id;
-  if (sourcePortId !== srcPorts.output.id) {
+  if (srcPorts.outputs.length === 0) {
+    return { ok: false, reason: 'نود مبدأ پورت خروجی ندارد.' };
+  }
+  const sourcePortId = params.sourcePort ?? srcPorts.outputs[0].id;
+  const sourcePort = srcPorts.outputs.find((p) => p.id === sourcePortId);
+  if (!sourcePort) {
     return { ok: false, reason: 'پورت خروجی نود مبدأ معتبر نیست.' };
   }
-  const targetPortId = params.targetPort ?? tgtPorts.inputs[0]?.id ?? 'in';
+  if (tgtPorts.inputs.length === 0) {
+    return {
+      ok: false,
+      reason:
+        target.kind === 'input'
+          ? 'نود ورودی فقط سوکت ارسال دارد و سوکت دریافت نمی‌پذیرد.'
+          : 'پورت ورودی نود مقصد معتبر نیست.',
+    };
+  }
+  const targetPortId = params.targetPort ?? tgtPorts.inputs[0].id;
   const targetPort = tgtPorts.inputs.find((p) => p.id === targetPortId);
   if (!targetPort) return { ok: false, reason: 'پورت ورودی نود مقصد معتبر نیست.' };
   const activeEdges = edges.filter((e) => e.id !== params.ignoreEdgeId);
   if (activeEdges.some((e) => e.target === targetId && e.target_port === targetPortId)) {
     return { ok: false, reason: 'این پورت ورودی از قبل به سیم دیگری وصل است.' };
   }
-  if (!portCompatible(srcPorts.output.type, targetPort.type)) {
+  const targetIsEngine = !isEndpointKind(target.kind);
+  if (!portCompatible(sourcePort.type, targetPort.type, { targetIsEngine })) {
     return {
       ok: false,
-      reason: `نوع خروجی (${typeLabel(srcPorts.output.type)}) با ورودی (${typeLabel(targetPort.type)}) سازگار نیست.`,
+      reason: `نوع خروجی (${typeLabel(sourcePort.type)}) با ورودی (${typeLabel(targetPort.type)}) سازگار نیست.`,
     };
   }
   if (hasPath(activeEdges, targetId, sourceId)) {
@@ -236,6 +307,7 @@ function resolveTargetPortForUi(
   target: PipelineNode,
   targetPort: string,
   source: PipelineNode | undefined,
+  sourcePort: string,
   engines: EngineDescriptor[],
   usedPorts: Set<string>,
 ): string {
@@ -243,9 +315,15 @@ function resolveTargetPortForUi(
   if (ports.some((p) => p.id === targetPort)) return targetPort;
   if (ports.length === 1 && ports[0].id === 'in') return 'in';
   if (targetPort === 'in') {
-    const sourceType = source ? portsForNode(source, engines).output.type : null;
+    const sourcePorts = source ? portsForNode(source, engines) : null;
+    const src =
+      sourcePorts?.outputs.find((p) => p.id === sourcePort) ?? sourcePorts?.outputs[0];
+    const sourceType = src?.type ?? null;
     const free = ports.filter((p) => !usedPorts.has(p.id));
-    const compatible = free.find((p) => portCompatible(sourceType, p.type));
+    const targetIsEngine = !isEndpointKind(target.kind);
+    const compatible = free.find((p) =>
+      portCompatible(sourceType, p.type, { targetIsEngine }),
+    );
     const chosen = compatible ?? free[0] ?? ports[0];
     return chosen ? chosen.id : targetPort;
   }
@@ -265,6 +343,7 @@ export function normalizeGraphForUi(
   const clonedNodes = nodes.map((n) => ({
     ...n,
     params: { ...(n.params ?? {}) },
+    ports: n.ports ? n.ports.map((p) => ({ ...p })) : n.ports,
     position: { ...n.position },
   }));
   const byId = new Map(clonedNodes.map((n) => [n.id, n]));
@@ -296,6 +375,7 @@ export function normalizeGraphForUi(
       target,
       edge.target_port,
       byId.get(edge.source),
+      edge.source_port,
       engines,
       used,
     );
@@ -349,10 +429,12 @@ export function filterValidEdges(
     if (!source || !target) continue;
     const srcPorts = portsForNode(source, engines);
     const tgtPorts = portsForNode(target, engines);
-    if (edge.source_port !== srcPorts.output.id) continue;
+    const srcPort = srcPorts.outputs.find((p) => p.id === edge.source_port);
+    if (!srcPort) continue;
     const input = tgtPorts.inputs.find((p) => p.id === edge.target_port);
     if (!input) continue;
-    if (!portCompatible(srcPorts.output.type, input.type)) continue;
+    const targetIsEngine = !isEndpointKind(target.kind);
+    if (!portCompatible(srcPort.type, input.type, { targetIsEngine })) continue;
     const key = `${edge.target}:${edge.target_port}`;
     if (usedTargets.has(key)) continue;
     usedTargets.add(key);
@@ -398,6 +480,24 @@ export interface MissingInputPort {
   key: string;
 }
 
+/** Required input-node ports that are connected by wires (each needs a run input field). */
+export function connectedInputNodePorts(
+  nodes: PipelineNode[],
+  edges: PipelineEdge[],
+  engines: EngineDescriptor[],
+): MissingInputPort[] {
+  const connected = new Set(edges.map((e) => `${e.source}:${e.source_port}`));
+  const out: MissingInputPort[] = [];
+  for (const node of nodes) {
+    if (node.kind !== 'input') continue;
+    for (const port of portsForNode(node, engines).outputs) {
+      const key = `${node.id}:${port.id}`;
+      if (connected.has(key)) out.push({ node, port, key });
+    }
+  }
+  return out;
+}
+
 export function missingRequiredInputs(
   nodes: PipelineNode[],
   edges: PipelineEdge[],
@@ -411,6 +511,7 @@ export function missingRequiredInputs(
     connected.set(edge.target, set);
   }
   for (const node of nodes) {
+    if (isEndpointKind(node.kind)) continue;
     const ports = portsForNode(node, engines);
     const wired = connected.get(node.id) ?? new Set<string>();
     const nonOptional = ports.inputs.filter((p) => !p.optional);

@@ -324,13 +324,23 @@ export interface PipelinePosition {
   y: number;
 }
 
+export type GraphNodeKind = EngineDescriptor['kind'] | 'input' | 'output';
+
+export interface PipelinePort {
+  id: string;
+  label: string;
+  type: ArtifactKind;
+}
+
 export interface PipelineNode {
   id: string;
-  kind: EngineDescriptor['kind'];
+  kind: GraphNodeKind;
   engine_id: string | null;
   model_id: string | null;
   params: Record<string, unknown>;
   position: PipelinePosition;
+  label?: string | null;
+  ports?: PipelinePort[];
 }
 
 export interface PipelineEdge {
@@ -355,7 +365,7 @@ export interface Pipeline {
 export interface PipelineRunStep {
   index: number;
   node_id: string;
-  kind: EngineDescriptor['kind'];
+  kind: GraphNodeKind;
   engine_id: string | null;
   model_id: string | null;
   job_id: string | null;
@@ -366,6 +376,13 @@ export interface PipelineRunStep {
   text?: string | null;
 }
 
+export interface PipelineRunOutput {
+  node_id: string;
+  port: string;
+  type: ArtifactKind;
+  artifact_id: string;
+}
+
 export interface PipelineRun {
   run_id: string;
   pipeline_id: string;
@@ -374,6 +391,7 @@ export interface PipelineRun {
   steps: PipelineRunStep[];
   job_ids: string[];
   artifacts: string[];
+  outputs: PipelineRunOutput[];
   started_at: number | null;
   finished_at: number | null;
   cancel: boolean;

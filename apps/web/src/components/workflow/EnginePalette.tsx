@@ -1,15 +1,35 @@
-// Searchable palette for adding engine nodes or automatic (kind-only) nodes to the workflow.
+// Searchable palette for adding engine nodes, automatic nodes, or flow input/output nodes.
 import { useMemo, useState } from 'react';
 import { kindLabel } from '../../lib/format';
-import { KINDS } from '../../lib/workflow';
+import { KINDS, type GraphNodeKind } from '../../lib/workflow';
 import type { EngineDescriptor } from '../../types/api';
 
 export interface EnginePaletteProps {
   engines: EngineDescriptor[];
-  onAdd: (kind: EngineDescriptor['kind'], engineId: string | null) => void;
+  onAdd: (kind: GraphNodeKind, engineId: string | null) => void;
   disabled?: boolean;
   limitReached?: boolean;
 }
+
+const ENDPOINT_OPTIONS: {
+  kind: 'input' | 'output';
+  title: string;
+  hint: string;
+  className: string;
+}[] = [
+  {
+    kind: 'input',
+    title: 'نود ورودی',
+    hint: 'دریافت متن/صدا/تصویر/PDF هنگام اجرا',
+    className: 'border-sky-400 bg-sky-50 text-sky-950 hover:border-sky-600',
+  },
+  {
+    kind: 'output',
+    title: 'نود خروجی',
+    hint: 'نمایش نتیجه و عبور اختیاری به ادامهٔ مسیر',
+    className: 'border-emerald-500 bg-emerald-50 text-emerald-950 hover:border-emerald-700',
+  },
+];
 
 export default function EnginePalette({
   engines,
@@ -38,6 +58,22 @@ export default function EnginePalette({
       (k) => k.toLowerCase().includes(q) || kindLabel(k).toLowerCase().includes(q),
     );
   }, [q]);
+
+  const filteredEndpoints = useMemo(() => {
+    if (!q) return ENDPOINT_OPTIONS;
+    return ENDPOINT_OPTIONS.filter(
+      (o) =>
+        o.title.toLowerCase().includes(q) ||
+        o.hint.toLowerCase().includes(q) ||
+        o.kind.includes(q) ||
+        (o.kind === 'input' ? 'ورودی' : 'خروجی').includes(q) ||
+        (q === 'input' && o.kind === 'input') ||
+        (q === 'output' && o.kind === 'output'),
+    );
+  }, [q]);
+
+  const hasResults =
+    filteredEngines.length > 0 || filteredKinds.length > 0 || filteredEndpoints.length > 0;
 
   return (
     <div
@@ -68,6 +104,37 @@ export default function EnginePalette({
               <p className="rounded border border-amber-300 bg-amber-50 p-1.5 text-[11px] text-amber-900">
                 حداکثر ۱۰ نود در هر ورک‌فلو مجاز است.
               </p>
+            )}
+            {filteredEndpoints.length > 0 && (
+              <div>
+                <div className="mb-1 px-1 text-[11px] font-semibold text-slate-500">
+                  نودهای ورودی و خروجی فلو
+                </div>
+                <div className="space-y-1">
+                  {filteredEndpoints.map((o) => (
+                    <button
+                      key={o.kind}
+                      type="button"
+                      disabled={disabled || limitReached}
+                      onClick={() => {
+                        onAdd(o.kind, null);
+                        setOpen(false);
+                      }}
+                      className={`flex w-full items-start gap-2 rounded border px-2 py-1.5 text-start text-sm disabled:opacity-50 ${o.className}`}
+                    >
+                      <span
+                        className={`mt-1 inline-block h-2.5 w-2.5 shrink-0 rounded-full ${
+                          o.kind === 'input' ? 'bg-sky-500' : 'bg-emerald-500'
+                        }`}
+                      />
+                      <span className="min-w-0">
+                        <span className="block font-medium">{o.title}</span>
+                        <span className="block text-[10px] opacity-80">{o.hint}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
             {filteredEngines.length > 0 && (
               <div>
@@ -122,7 +189,7 @@ export default function EnginePalette({
                 </div>
               </div>
             )}
-            {filteredEngines.length === 0 && filteredKinds.length === 0 && (
+            {!hasResults && (
               <p className="p-2 text-xs text-slate-500">موردی با این جست‌وجو پیدا نشد.</p>
             )}
           </div>

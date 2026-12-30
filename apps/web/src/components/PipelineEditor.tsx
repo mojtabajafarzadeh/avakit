@@ -1,6 +1,7 @@
 // Graph workflow editor: React Flow canvas + node palette + per-node inspector. Nodes are
-// draggable engine/automatic steps with manifest ports; edges are validated for type, target port
-// uniqueness and acyclicity. Positions and only param differences from defaults are saved.
+// draggable engine, input and output nodes with typed ports; edges are validated for direction,
+// type, target port uniqueness and acyclicity. Incompatible edges are removed only after
+// confirmation. Positions and only param differences from defaults are saved.
 import { useEffect, useMemo, useState } from 'react';
 import { getEngineDefaults } from '../api/engines';
 import { createPipeline, updatePipeline } from '../api/pipelines';
@@ -9,11 +10,13 @@ import {
   checkConnection,
   filterValidEdges,
   graphFromPipeline,
+  isEndpointKind,
   nextEdgeId,
   nextNodeId,
   normalizeGraphForUi,
   portsForNode,
   topologicalNodeIds,
+  type GraphNodeKind,
 } from '../lib/workflow';
 import type {
   EngineDescriptor,
@@ -98,7 +101,7 @@ export default function PipelineEditor({
       : null;
 
   function handleAddNode(
-    kind: EngineDescriptor['kind'],
+    kind: GraphNodeKind,
     engineId: string | null,
     position: PipelinePosition,
   ) {
@@ -107,14 +110,28 @@ export default function PipelineEditor({
       return;
     }
     const id = nextNodeId(graph.nodes);
-    const node: PipelineNode = {
-      id,
-      kind,
-      engine_id: engineId,
-      model_id: null,
-      params: {},
-      position: { x: Math.round(position.x), y: Math.round(position.y) },
-    };
+    let node: PipelineNode;
+    if (isEndpointKind(kind)) {
+      node = {
+        id,
+        kind,
+        engine_id: null,
+        model_id: null,
+        params: {},
+        label: kind === 'input' ? 'ورودی' : 'خروجی',
+        ports: [{ id: 'p1', label: 'متن', type: 'text' }],
+        position: { x: Math.round(position.x), y: Math.round(position.y) },
+      };
+    } else {
+      node = {
+        id,
+        kind,
+        engine_id: engineId,
+        model_id: null,
+        params: {},
+        position: { x: Math.round(position.x), y: Math.round(position.y) },
+      };
+    }
     setGraph((g) => ({ ...g, nodes: [...g.nodes, node] }));
     setSelectedNodeId(id);
     setSelectedEdgeId(null);
@@ -123,11 +140,21 @@ export default function PipelineEditor({
   }
 
   function handleUpdateNode(next: PipelineNode) {
+    const baseEdges = normalizeGraphForUi(graph.nodes, graph.edges, engines).edges;
+    const nextNodes = graph.nodes.map((n) => (n.id === next.id ? next : n));
+    const validEdges = filterValidEdges(nextNodes, baseEdges, engines);
+    const removed = baseEdges.filter((e) => !validEdges.some((ne) => ne.id === e.id));
+    if (removed.length > 0) {
+      const ok = window.confirm(
+        `با این تغییر ${removed.length} سیم ناسازگار حذف خواهد شد. ادامه می‌دهید؟`,
+      );
+      if (!ok) return;
+    }
     setGraph((g) => {
-      const nodes = g.nodes.map((n) => (n.id === next.id ? next : n));
-      const baseEdges = normalizeGraphForUi(g.nodes, g.edges, engines).edges;
-      const edges = filterValidEdges(nodes, baseEdges, engines);
-      return { nodes, edges };
+      const currentNodes = g.nodes.map((n) => (n.id === next.id ? next : n));
+      const currentBase = normalizeGraphForUi(g.nodes, g.edges, engines).edges;
+      const edges = filterValidEdges(currentNodes, currentBase, engines);
+      return { nodes: currentNodes, edges };
     });
     setConnectionError(null);
   }
@@ -140,6 +167,7 @@ export default function PipelineEditor({
     setSelectedNodeId((cur) => (cur === id ? null : cur));
     setSelectedEdgeId(null);
     setConnectionError(null);
+    setError(null);
   }
 
   function handleDeleteEdge(id: string) {
@@ -171,9 +199,10 @@ export default function PipelineEditor({
     const sourceNode = graph.nodes.find((n) => n.id === connection.source);
     const targetNode = graph.nodes.find((n) => n.id === connection.target);
     if (!sourceNode || !targetNode) return;
-    const sourcePort = connection.sourcePort ?? portsForNode(sourceNode, engines).output.id;
-    const targetPort =
-      connection.targetPort ?? portsForNode(targetNode, engines).inputs[0]?.id ?? 'in';
+    const sourceOutputs = portsForNode(sourceNode, engines).outputs;
+    const targetInputs = portsForNode(targetNode, engines).inputs;
+    const sourcePort = connection.sourcePort ?? sourceOutputs[0]?.id ?? 'out';
+    const targetPort = connection.targetPort ?? targetInputs[0]?.id ?? 'in';
     const check = checkConnection({
       sourceId: sourceNode.id,
       targetId: targetNode.id,
@@ -227,14 +256,33 @@ export default function PipelineEditor({
     setSaving(true);
     setError(null);
     try {
-      const nodesPayload: PipelineNode[] = graph.nodes.map((n) => ({
-        id: n.id,
-        kind: n.kind,
-        engine_id: n.engine_id ?? null,
-        model_id: n.model_id ?? null,
-        params: cleanNodeParams(n, engines),
-        position: { x: n.position.x, y: n.position.y },
-      }));
+      const nodesPayload: PipelineNode[] = graph.nodes.map((n) => {
+        if (isEndpointKind(n.kind)) {
+          const fallbackLabel = n.kind === 'input' ? 'ورودی' : 'خروجی';
+          return {
+            id: n.id,
+            kind: n.kind,
+            engine_id: null,
+            model_id: null,
+            params: {},
+            label: (n.label ?? '').trim() || fallbackLabel,
+            ports: (n.ports ?? []).map((p) => ({
+              id: p.id,
+              label: p.label.trim() || p.id,
+              type: p.type,
+            })),
+            position: { x: n.position.x, y: n.position.y },
+          };
+        }
+        return {
+          id: n.id,
+          kind: n.kind,
+          engine_id: n.engine_id ?? null,
+          model_id: n.model_id ?? null,
+          params: cleanNodeParams(n, engines),
+          position: { x: n.position.x, y: n.position.y },
+        };
+      });
       const edgesPayload: PipelineEdge[] = normalizedEdges.map((e) => ({ ...e }));
       const saved = pipeline
         ? await updatePipeline(pipeline.id, trimmed, nodesPayload, edgesPayload)
@@ -297,9 +345,10 @@ export default function PipelineEditor({
             />
           </div>
           <p className="mt-2 text-xs text-slate-500">
-            برای اتصال، پورت خروجی نود را به پورت ورودی نود دیگر بکشید. برای حذف سیم آن را روی بوم
-            انتخاب کنید و «حذف سیم» را بزنید (یا کلید Delete را فشار دهید). نودها را می‌توانید
-            جابه‌جا کنید؛ موقعیت‌ها همراه گراف ذخیره می‌شوند.
+            برای اتصال، سوکت خروجی نود را به سوکت ورودی نود دیگر بکشید. برای حذف سیم آن را روی بوم
+            انتخاب کنید و «حذف سیم» را بزنید (یا کلید Delete را فشار دهید). نودهای ورودی/خروجی از
+            پالت اضافه می‌شوند، نام و پورت‌هایشان در بازرس قابل ویرایش است و موقعیت همهٔ نودها
+            همراه گراف ذخیره می‌شود.
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button
@@ -349,11 +398,11 @@ export default function PipelineEditor({
             <div className="rounded-lg border border-dashed border-slate-300 bg-white p-4 text-xs leading-6 text-slate-500">
               برای تنظیم هسته، مدل و پارامترهای هر نود، آن را روی بوم انتخاب کنید.
               <br />
-              نودهای خودکار هسته را در زمان اجرا انتخاب می‌کنند؛ برای تنظیم دقیق، هستهٔ مشخص
-              انتخاب کنید.
+              نودهای ورودی فقط سوکت ارسال دارند و نودهای خروجی هر ردیفشان یک سوکت دریافت و یک
+              سوکت ارسال متناظر دارد؛ نود خروجی بدون سیم ادامه، پایان مسیر است.
               <br />
-              اتصال‌ها فقط وقتی پذیرفته می‌شوند که نوع خروجی مبدأ با ورودی مقصد سازگار باشد، پورت
-              ورودی خالی باشد و چرخه نسازند.
+              اتصال‌ها فقط وقتی پذیرفته می‌شوند که جهت، نوع و سوکت‌ها سازگار باشند، سوکت ورودی
+              خالی باشد و چرخه نسازند. تبدیل PDF به تصویر فقط برای هسته‌ها مجاز است.
             </div>
           )}
         </div>
