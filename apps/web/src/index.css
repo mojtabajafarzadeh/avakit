@@ -90,20 +90,24 @@
   --color-emerald-700: #6ee7b7;
   --color-emerald-800: #a7f3d0;
   --color-emerald-900: #d1fae5;
+  --color-emerald-950: #ecfdf5;
 
   /* sky */
   --color-sky-50: #102535;
   --color-sky-100: #133047;
   --color-sky-200: #1e4a6b;
   --color-sky-300: #0369a1;
+  --color-sky-700: #7dd3fc;
   --color-sky-800: #bae6fd;
   --color-sky-900: #e0f2fe;
+  --color-sky-950: #f0f9ff;
 
   /* blue / violet / rose accents */
   --color-blue-700: #93c5fd;
   --color-violet-100: #2a2048;
   --color-violet-800: #ddd6fe;
   --color-rose-100: #3b1a2c;
+  --color-rose-700: #fecdd3;
   --color-rose-800: #fecdd3;
 }
 
