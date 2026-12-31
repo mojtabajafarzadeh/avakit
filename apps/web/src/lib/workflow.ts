@@ -474,6 +474,45 @@ export function topologicalNodeIds(
   return order;
 }
 
+/** Save-time check mirroring the host's `validate_graph_for_run` endpoint rules.
+ *
+ * Returns the first user-facing problem (Persian, naming the node/port) or null when the graph
+ * can be saved and run. Engine wiring is still validated by the host at run time.
+ */
+export function validateGraphForSave(
+  nodes: PipelineNode[],
+  edges: PipelineEdge[],
+  engines: EngineDescriptor[],
+): string | null {
+  const incomingKeys = new Set(edges.map((e) => `${e.target}:${e.target_port}`));
+  for (const node of nodes) {
+    if (!isEndpointKind(node.kind)) continue;
+    const name = nodeLabel(node, engines);
+    const ports = node.ports ?? [];
+    if (ports.length === 0) {
+      const kindText = node.kind === 'input' ? 'ورودی' : 'خروجی';
+      return `نود ${kindText} «${name}» (${node.id}) هیچ پورتی ندارد؛ حداقل یک پورت تعریف کنید.`;
+    }
+    if (node.kind === 'input') {
+      if (!edges.some((e) => e.source === node.id)) {
+        return `نود ورودی «${name}» (${node.id}) به جایی وصل نیست؛ حداقل یک پورت آن باید به نود دیگری سیم شود.`;
+      }
+      continue;
+    }
+    if (!edges.some((e) => e.target === node.id)) {
+      return `نود خروجی «${name}» (${node.id}) ورودی ندارد؛ حداقل یک پورت آن باید از نود دیگری سیم بگیرد.`;
+    }
+    for (const port of ports) {
+      const hasOut = edges.some((e) => e.source === node.id && e.source_port === port.id);
+      if (hasOut && !incomingKeys.has(`${node.id}:${port.id}`)) {
+        const portName = port.label?.trim() || port.id;
+        return `پورت «${portName}» (${port.id}) نود خروجی «${name}» (${node.id}) سیم خروجی دارد ولی ورودی ندارد.`;
+      }
+    }
+  }
+  return null;
+}
+
 export interface MissingInputPort {
   node: PipelineNode;
   port: WorkflowPort;

@@ -16,6 +16,7 @@ import {
   normalizeGraphForUi,
   portsForNode,
   topologicalNodeIds,
+  validateGraphForSave,
   type GraphNodeKind,
 } from '../lib/workflow';
 import type {
@@ -251,6 +252,11 @@ export default function PipelineEditor({
     }
     if (!topologicalNodeIds(graph.nodes, normalizedEdges)) {
       setError('گراف باید بی‌چرخه باشد و همهٔ سیم‌ها به نودهای موجود وصل باشند.');
+      return;
+    }
+    const graphIssue = validateGraphForSave(graph.nodes, normalizedEdges, engines);
+    if (graphIssue) {
+      setError(graphIssue);
       return;
     }
     setSaving(true);

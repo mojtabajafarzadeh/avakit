@@ -62,6 +62,8 @@
   --color-slate-600: #b6c2d3;
   --color-slate-700: #cbd5e1;
   --color-slate-800: #e2e8f0;
+  --color-slate-900: #f1f5f9;
+  --color-slate-950: #f8fafc;
 
   /* red */
   --color-red-50: #2b1517;
@@ -71,6 +73,7 @@
   --color-red-700: #fca5a5;
   --color-red-800: #fecaca;
   --color-red-900: #fee2e2;
+  --color-red-950: #fef2f2;
 
   /* amber */
   --color-amber-50: #2a2113;
@@ -81,6 +84,7 @@
   --color-amber-700: #fbbf24;
   --color-amber-800: #fcd34d;
   --color-amber-900: #fde68a;
+  --color-amber-950: #fffbeb;
 
   /* emerald */
   --color-emerald-50: #0f2a22;
@@ -92,21 +96,44 @@
   --color-emerald-900: #d1fae5;
   --color-emerald-950: #ecfdf5;
 
+  /* teal */
+  --color-teal-50: #0f2a28;
+  --color-teal-100: #11332e;
+  --color-teal-200: #134e4a;
+  --color-teal-300: #115e59;
+  --color-teal-400: #0f766e;
+  --color-teal-500: #14b8a6;
+  --color-teal-600: #0d9488;
+  --color-teal-700: #5eead4;
+  --color-teal-800: #99f6e4;
+  --color-teal-900: #ccfbf1;
+  --color-teal-950: #f0fdfa;
+
   /* sky */
   --color-sky-50: #102535;
   --color-sky-100: #133047;
   --color-sky-200: #1e4a6b;
   --color-sky-300: #0369a1;
+  --color-sky-400: #0284c7;
   --color-sky-700: #7dd3fc;
   --color-sky-800: #bae6fd;
   --color-sky-900: #e0f2fe;
   --color-sky-950: #f0f9ff;
 
   /* blue / violet / rose accents */
+  --color-blue-50: #10233f;
+  --color-blue-100: #132a4f;
   --color-blue-700: #93c5fd;
+  --color-blue-900: #dbeafe;
+  --color-blue-950: #eff6ff;
+  --color-violet-50: #1e1836;
   --color-violet-100: #2a2048;
+  --color-violet-700: #c4b5fd;
   --color-violet-800: #ddd6fe;
+  --color-violet-900: #ede9fe;
+  --color-violet-950: #f5f3ff;
   --color-rose-100: #3b1a2c;
+  --color-rose-300: #881337;
   --color-rose-700: #fecdd3;
   --color-rose-800: #fecdd3;
 }
@@ -150,6 +177,7 @@ html.theme-transition *::after {
 /* Shared tokens whose light-mode role differs from their dark-mode role. */
 .dark .bg-white { background-color: #0f172a; }
 .dark .bg-white\/70 { background-color: rgb(15 23 42 / 0.7); }
+.dark .bg-white\/80 { background-color: rgb(15 23 42 / 0.8); }
 .dark .bg-slate-800 { background-color: #334155; }
 .dark .hover\:bg-slate-700:hover { background-color: #475569; }
 .dark .bg-slate-900 { background-color: #020617; }
