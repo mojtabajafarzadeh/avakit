@@ -377,3 +377,25 @@ if (sel.engine.params.language && p.language === undefined && micSettings.mic_la
 **تست‌های جدید:** در `crates/fa-text` تست‌های `clock_times_become_words` و `units_do_not_touch_unrelated_spacing`.
 
 **باقی‌مانده‌ها پس از دور دوم:** تولید `apps/web/package-lock.json` نیاز به `npm install` روی ماشین کاربر دارد؛ تأیید شنیداری TTS و تست میکروفون واقعی مرورگر نیازمند کاربر است؛ تست‌های واقعی هسته‌ها در CI نیستند چون مدل‌ها در git نیستند و دانلودشان طبق AGENTS.md نیاز به اجازه کاربر دارد؛ اجرای دستورهای تأیید (`cargo fmt/clippy/test`، `pytest`، `npm run lint && npm run build`) در این محیط (بدون شل) انجام نشده و باید روی Linux/WSL اجرا و خروجی واقعی ثبت شود.
+
+
+
+---
+
+## ۱۱. این دور: چرخهٔ عمر هسته، پارامترهای load، آفلود event loop و تم تیره
+
+تاریخ: 2026-12-31. مبنا: `avakit-core` `aca7ece` و `avakit` `db42c6e` (به‌علاوهٔ commitهای مستندات همین دور).
+
+| ID | شدت | اصلاح اعمال‌شده | فایل‌ها |
+|---|---|---|---|
+| C1 | P1 | پایان غیرعادی job با خطای پروتکلی host (`DomainError`) پروسهٔ هسته را می‌بندد، از `_processes` حذف می‌کند و job بعدی را روی پروسه/جریان تازه اجرا می‌کند؛ docstring چرخهٔ عمر به‌روز شد. تست با هستهٔ ساختگی که `result` با `chunk: 1` می‌فرستد ثابت می‌کند job دوم نتیجهٔ درست خودش را می‌گیرد (`test_protocol_error_discards_engine`). | `avakit-core/python/avakit/infrastructure/supervisor.py`, `python/tests/test_infrastructure/test_supervisor.py` |
+| C2 | P1 | فیلد اختیاری `"load": true` در schema پارامترهای manifest پذیرفته و اعتبارسنجی می‌شود (boolean). `load_params_for` فقط همین پارامترها را در پیام `load` می‌فرستد و `Supervisor.load_and_run_job(load_params=...)` پارامترهای `load` و `start` را جدا نگه می‌دارد؛ مقایسهٔ `_load_unlocked` بدون تغییر ماند. manifestهای `tinyasr` (`threads`)، `tinytranslate` (`source_lang`/`target_lang`/`threads`)، `dpdfnet` (`mode`/`attenuation_limit_db`/`threads`)، `bina` (`single`/`threads`/`parallel`/`reader`)، `llama` (`context_size`/`threads`/`gpu_layers`) و `pokka` (`threads`/`q8_flow`) علامت‌گذاری شدند. مستند `add-engine.md` و `architecture.md` به‌روز شد. تست شمارش پیام `load` با هستهٔ ساختگی: تغییر زبان ⇒ یک `load`، تغییر `threads` ⇒ `load` دوم. | `avakit-core/python/avakit/domain/engine.py`, `application/job_runner.py`, `infrastructure/supervisor.py`, `engines/*/engine.json`, `docs/add-engine.md`, `docs/architecture.md`, `python/tests/test_application/test_engine_lifecycle.py`, `python/tests/test_domain/test_engine_params.py` |
+| C3 | P2 | `resolve_model_dir` در job و `resolve_step_engine` در گراف با `await asyncio.to_thread(...)` اجرا می‌شوند تا `model_status` (هش فایل‌های مدل) event loop را قفل نکند؛ تست ثبت نام thread ثابت می‌کند `model_status` در job و گراف روی ترد اصلی اجرا نمی‌شود. | `avakit-core/python/avakit/application/job_runner.py`, `application/pipeline_runner.py`, `python/tests/test_application/test_engine_lifecycle.py` |
+| C4 | P2 | نقشهٔ تیره تکمیل شد: `slate-900/950`، کل طیف `teal` (۵۰ تا ۹۵۰)، `rose-300`، `violet-50/700/900/950`، `blue-50/100/900/950`، `red-950`، `amber-950`، `sky-400` و قاعدهٔ `.dark .bg-white\/80`. اسکریپت نگهبان `scripts/check-dark-palette.mjs` همهٔ utilityهای رنگ `src/**/*.{ts,tsx,css}` را می‌خواند و shadeهای خارج از mapping و allowlist صریح (شِیدهای میانی ۵۰۰/۶۰۰ و solid accents) را با نام فایل/خط گزارش می‌کند؛ یک self-check هم در هر اجرا تشخیص shade نامپ‌شده و utility سفید نامپ‌شده را می‌آزماید. `check:theme` به `package.json` و job `web` در CI اضافه شد. | `avakit/apps/web/src/index.css`, `apps/web/scripts/check-dark-palette.mjs`, `apps/web/package.json`, `apps/web/eslint.config.js`, `.github/workflows/ci.yml` |
+| C5 | P2 | `validateGraphForSave` پیش از `createPipeline`/`updatePipeline` سه قاعدهٔ endpoint سمت host (نود ورودی بدون سیم خروجی، نود خروجی بدون سیم ورودی، پورت عبوری بدون منبع) و نود ورودی/خروجی بدون پورت را با پیام فارسی شامل نام نود/پورت بررسی می‌کند. | `avakit/apps/web/src/lib/workflow.ts`, `apps/web/src/components/PipelineEditor.tsx` |
+| C6 | P3 | `fail_unfinished` در هر دو `except` بیرونی `run_pipeline` stepهای `running` را `error` و `pending` را `skipped` می‌کند و `error_step`/`error_node_id` را ست می‌کند؛ تست با `RuntimeError` از `_execute_input_node` نشان می‌دهد اجرا `error` و همهٔ stepها پایانی می‌شوند. | `avakit-core/python/avakit/application/pipeline_runner.py`, `python/tests/test_presentation/test_pipeline_graph.py` |
+| C7 | P3 | `PipelineStore.get` برای شناسهٔ نامعتبر/ناموجود `ErrorCode.NOT_FOUND` (HTTP 404، کد `not_found`) برمی‌گرداند؛ تست‌های `test_api_card17.py` به‌روز شدند. | `avakit-core/python/avakit/infrastructure/pipeline_store.py`, `python/tests/test_presentation/test_api_card17.py` |
+
+**بررسی:** CI هر دو ریپو برای commitهای کد سبز است و pin اپ روی `aca7ece` قرار گرفت؛ خروجی واقعی jobها در `docs/progress.md` ثبت شده است. بررسی دستی مرورگر برای `/pipelines` در تم روشن/تیره و اجرای گراف با دو پورت هم‌زمان همچنان باز است (این محیط شل/مرورگر اجرایی ندارد).
+
+**باقی‌مانده‌ها:** بررسی بصری نودهای ورودی/خروجی و پالت در تم تیره، آزمودن تعاملی حذف پورت/سیم و confirm حذف سیم ناسازگار، و یک اجرای واقعی گراف با ورودی متن+صوت روی سیستم کاربر.

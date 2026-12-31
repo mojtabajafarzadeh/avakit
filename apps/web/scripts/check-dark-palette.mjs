@@ -68,6 +68,40 @@ function* sourceFiles(dir) {
   }
 }
 
+function scanLine(line) {
+  const found = [];
+  for (const match of line.matchAll(COLOR_UTILITY)) {
+    const token = match[0];
+    const pair = token.match(PALETTE_NAME);
+    if (!pair) continue;
+    const shade = `${pair[1]}-${pair[2]}`;
+    if (mappedShades.has(shade) || ALLOWLIST.has(shade)) continue;
+    found.push(
+      `${token} uses ${shade}, which has no dark-mode mapping ` +
+        `(add --color-${shade} in .dark or allowlist ${shade})`,
+    );
+  }
+  for (const match of line.matchAll(WHITE_UTILITY)) {
+    const token = match[0];
+    if (mappedUtilities.has(token)) continue;
+    found.push(
+      `${token} has no dark-mode mapping ` +
+        `(add .dark .${token.replaceAll('/', '\\/')} in src/index.css or allowlist it)`,
+    );
+  }
+  return found;
+}
+
+// Self-check: the scanner must flag an unmapped palette shade and an unmapped white utility.
+const selfCheck = scanLine('bg-fuchsia-600 bg-white/90');
+if (
+  !selfCheck.some((problem) => problem.includes('fuchsia-600')) ||
+  !selfCheck.some((problem) => problem.includes('bg-white/90'))
+) {
+  console.error('Dark theme palette check self-test failed.');
+  process.exit(1);
+}
+
 const problems = [];
 for (const file of sourceFiles(srcDir)) {
   const text = readFileSync(file, 'utf8');
@@ -75,26 +109,8 @@ for (const file of sourceFiles(srcDir)) {
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     if (line.trimStart().startsWith('*') || line.trimStart().startsWith('//')) continue;
-
-    for (const match of line.matchAll(COLOR_UTILITY)) {
-      const token = match[0];
-      const pair = token.match(PALETTE_NAME);
-      if (!pair) continue;
-      const shade = `${pair[1]}-${pair[2]}`;
-      if (mappedShades.has(shade) || ALLOWLIST.has(shade)) continue;
-      problems.push(
-        `${relative(root, file)}:${i + 1}: ${token} uses ${shade}, which has no dark-mode mapping ` +
-          `(add --color-${shade} in .dark or allowlist ${shade})`,
-      );
-    }
-
-    for (const match of line.matchAll(WHITE_UTILITY)) {
-      const token = match[0];
-      if (mappedUtilities.has(token)) continue;
-      problems.push(
-        `${relative(root, file)}:${i + 1}: ${token} has no dark-mode mapping ` +
-          `(add .dark .${token.replaceAll('/', '\\/')} in src/index.css or allowlist it)`,
-      );
+    for (const problem of scanLine(line)) {
+      problems.push(`${relative(root, file)}:${i + 1}: ${problem}`);
     }
   }
 }

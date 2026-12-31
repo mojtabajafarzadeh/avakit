@@ -508,3 +508,28 @@ build exit=0
 - **رابط کاربری (avakit):** در پالت و بوم کارت‌های آبی ورودی و سبز خروجی اضافه شدند؛ بازرس امکان نام‌گذاری نود و افزودن/نام‌گذاری/تغییر نوع/حذف پورت‌های متن، صدا، تصویر و PDF را با چند پورت هم‌نوع می‌دهد و حذف سیم‌های ناسازگار فقط پس از تأیید انجام می‌شود. نود ورودی فقط سوکت ارسال و هر ردیف نود خروجی سوکت دریافت و ارسال متناظر دارد؛ `WorkflowRunPanel` برای هر پورت متصل نود ورودی فیلد مستقل و الزامی (متن/فایل/کتابخانه) می‌سازد و مقادیر را در تعریف فلو ذخیره نمی‌کند؛ نتایج هر پورت خروجی روی کارت و در گزارش با نام، پیش‌نمایش متن/تصویر، پخش صدا یا لینک PDF و دریافت فایل (`OutputResultView`) نمایش داده می‌شوند.
 - **تست‌ها:** تست‌های `test_pipeline_graph.py` برای ذخیره/بازخوانی نودهای endpoint و پورت‌ها، دو پورت هم‌نوع با داده‌های متفاوت، متن و صوت هم‌زمان به یک هسته، انشعاب و ساخت یک‌بارهٔ Artifact، خروجی پایانی و عبوری، اتصال نامعتبر، خطای پیش از اجرا، ورودی ناقص/ناسازگار، خطای نوع خروجی با حفظ Artifact میانی و لغو با نودهای ورودی/خروجی اضافه شدند.
 - **بررسی:** از طریق CI (pytest هسته، تست‌های اپ، `npm run lint && npm run build`) با pin اپ روی `40e4651`؛ بررسی دستی مرورگر (تغییر نام/حذف پورت، بازکردن مجدد فلو و تطابق نتیجهٔ هر شاخه با پورت آن) بدون شل روی دستگاه انجام نشد.
+
+
+---
+
+## بازبینی عمیق و پلن رفع اشکال آواکیت
+
+تاریخ: 2026-12-31. مرجع: پلن «بازبینی عمیق و پلن رفع اشکال آواکیت».
+
+- **هسته (avakit-core، `8cdd155` + `aca7ece`):**
+  - پایان غیرعادی job با خطای پروتکلی host (`DomainError`) پروسهٔ هسته را می‌بندد و از `_processes` حذف می‌کند؛ job بعدی پروسه و جریان تازه دارد (`supervisor.py`, تست `test_protocol_error_discards_engine`).
+  - فیلد `"load": true` در schema پارامترهای manifest پذیرفته شد؛ `load_params_for` فقط همین پارامترها را در پیام `load` می‌فرستد و `Supervisor.load_and_run_job(load_params=...)` پارامترهای `load` و `start` را جدا می‌کند. manifestهای هسته‌ها علامت‌گذاری شدند (`tinyasr`: threads؛ `tinytranslate`: source_lang/target_lang/threads؛ `dpdfnet`: mode/attenuation_limit_db/threads؛ `bina`: single/threads/parallel/reader؛ `llama`: context_size/threads/gpu_layers؛ `pokka`: threads/q8_flow). مستند `docs/add-engine.md` و `docs/architecture.md` به‌روز شد. تست شمارش `load` با هستهٔ ساختگی (`test_engine_lifecycle.py`) اضافه شد.
+  - `resolve_model_dir` در job و `resolve_step_engine` در گراف با `asyncio.to_thread` اجرا می‌شوند تا `model_status` event loop را قفل نکند؛ تست ثبت thread در همان فایل.
+  - `fail_unfinished` در exceptهای بیرونی `run_pipeline` وضعیت stepهای `running`/`pending` را پایانی می‌کند و `error_step`/`error_node_id` را ست می‌کند (`test_unexpected_node_exception_finalizes_all_steps`).
+  - `PipelineStore.get` برای شناسهٔ نامعتبر/ناموجود 404 `not_found` برمی‌گرداند و تست‌های `test_api_card17.py` به‌روز شدند.
+- **اپ (avakit، `bafb4d7` + `db42c6e`):**
+  - نقشهٔ تیرهٔ `index.css` کامل شد (slate-900/950، teal، rose-300، violet/blue، red/amber-950، sky-400، `bg-white/80`)؛ اسکریپت `apps/web/scripts/check-dark-palette.mjs` با self-check برای shadeهای نامپ‌شده و utility سفید نامپ‌شده اضافه شد، در `package.json` به‌صورت `check:theme` و در job `web` فایل CI اجرا می‌شود.
+  - `validateGraphForSave` در `lib/workflow.ts` سه قاعدهٔ endpoint host و نود بدون پورت را پیش از ذخیره در `PipelineEditor.tsx` بررسی می‌کند.
+  - pin هسته در `ci.yml` (دو جا) و `README.md`/`AGENTS.md` روی `aca7ece` تنظیم شد و مستندات `docs/add-engine.md` و `docs/architecture.md` اپ هم به‌روز شدند.
+- **دستورهای تأیید (از طریق GitHub Actions؛ شل روی دستگاه در دسترس نیست):**
+  - `avakit-core` — `Python host (pytest)`: passed (2m 3s، job 164022149074).
+  - `avakit-core` — `Rust (fmt, clippy, test)`: passed (7m 40s، job 164022148569).
+  - `avakit` — `Python (core + app tests)`: passed (2m 15s، job 164022318785).
+  - `avakit` — `Web UI (lint, build)` شامل `npm run lint`، `npm run check:theme` و `npm run build`: passed (23s، job 164022318325).
+  - `avakit` — `Core Rust (fmt, clippy, test)`: passed (7m 59s، job 164022318566).
+- **بررسی نشده:** تست دستی مرورگر (`/pipelines` در تم روشن/تیره، نودهای ورودی/خروجی، حذف پورت/سیم و تأیید حذف سیم ناسازگار، اجرای گراف با دو پورت هم‌زمان) روی دستگاه کاربر انجام نشده است.
